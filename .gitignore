@@ -1,0 +1,31 @@
+# Internal documentation
+DOCUMENTATION/*inventory*
+DOCUMENTATION/*audit*
+
+# Network information
+TESTBED/network/
+
+# Python
+__pycache__/
+*.pyc
+.venv*/
+.env
+
+# IDE
+.idea/
+.vscode/
+
+# Logs and datasets
+*.log
+*.pcap
+*.pcapng
+*.jsonl
+
+# Backups
+*.bak
+*.backup
+*~
+
+# OS
+.DS_Store
+Thumbs.db

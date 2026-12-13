@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "$HOME/proids/.venv-ad1-py313/bin/activate"
+
+ROOT="$HOME/proids/2017v2"
+CFM="$HOME/proids/tools/CICFlowMeter"
+JNET_DIR="$CFM/jnetpcap/linux/jnetpcap-1.4.r1425"
+
+cd "$ROOT"
+
+echo "============================================================"
+echo "PRO-IDS EDGE | LIVE M1-M5 PIPELINE"
+echo "============================================================"
+
+test -f "$ROOT/config.edge.yaml"
+test -f "$CFM/target/runtime-classpath.txt"
+test -d "$CFM/target/classes"
+test -d "$JNET_DIR"
+
+if pgrep -af '^[^ ]*java .*cic\.cs\.unb\.ca\.ifm\.LiveCapture'; then
+    echo "ERROR: LiveCapture already running."
+    exit 1
+fi
+
+if pgrep -af '^[^ ]*python[^ ]* .*[-]m M5\.run_m5'; then
+    echo "ERROR: M5 runner already running."
+    exit 1
+fi
+
+echo
+echo "========== TRAFFIC INTERFACE CHECK =========="
+
+ip -br addr show v-ein
+sudo ip netns exec gen ip -br addr show v-gen
+
+echo
+echo "========== CLOUD CONNECTIVITY =========="
+
+python -B - <<'PY'
+import socket
+
+with socket.create_connection(
+    ("10.10.0.2", 5050),
+    timeout=3,
+):
+    print("Cloud TCP connectivity: PASS")
+PY
+
+CP="$CFM/target/classes:$(cat "$CFM/target/runtime-classpath.txt")"
+
+LOG_DIR="$ROOT/results/runtime/edge/$(date +%Y%m%d_%H%M%S)"
+
+mkdir -p "$LOG_DIR"
+
+echo
+echo "Hostname : $(hostname)"
+echo "Python   : $(python --version)"
+echo "Capture  : v-ein"
+echo "Cloud    : 10.10.0.2:5050"
+echo "Config   : config.edge.yaml"
+echo "Log      : $LOG_DIR"
+
+sudo -v </dev/tty
+
+echo
+echo "========== STARTING PRO-IDS =========="
+echo "Wait for [M5] READY before replaying traffic."
+
+set +e
+
+sudo -n env LD_LIBRARY_PATH="$JNET_DIR" \
+    java \
+    -Djava.library.path="$JNET_DIR" \
+    -cp "$CP" \
+    cic.cs.unb.ca.ifm.LiveCapture \
+    v-ein \
+    --ndjson \
+    2> >(tee "$LOG_DIR/cicflowmeter.log" >&2) \
+| python -u -B -m M5.run_m5 \
+    --config config.edge.yaml \
+    --output-dir "$LOG_DIR/m5" \
+    2>&1 \
+| tee "$LOG_DIR/m5.log"
+
+PIPE_STATUS=("${PIPESTATUS[@]}")
+
+set -e
+
+echo
+echo "============================================================"
+echo "PRO-IDS PIPELINE EXIT STATUS"
+echo "============================================================"
+
+echo "CICFlowMeter : ${PIPE_STATUS[0]}"
+echo "M5 runner    : ${PIPE_STATUS[1]}"
+echo "Log tee      : ${PIPE_STATUS[2]}"
+
+echo
+echo "========== GENERATED RESULTS =========="
+
+find "$LOG_DIR" -type f \
+    -printf '%p | %s bytes\n' | sort
+
+echo
+echo "Results: $LOG_DIR"
+
+if [[ "${PIPE_STATUS[0]}" != "0" && \
+      "${PIPE_STATUS[0]}" != "143" ]]; then
+    echo "PRO-IDS EDGE: FAIL"
+    exit 1
+fi
+
+if [[ "${PIPE_STATUS[1]}" != "0" || \
+      "${PIPE_STATUS[2]}" != "0" ]]; then
+    echo "PRO-IDS EDGE: FAIL"
+    exit 1
+fi
+
+echo "PRO-IDS EDGE: PASS"

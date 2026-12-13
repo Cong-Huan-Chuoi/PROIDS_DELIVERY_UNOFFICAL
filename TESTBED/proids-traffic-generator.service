@@ -1,0 +1,11 @@
+[Unit]
+Description=PRO-IDS Traffic Generator Namespace and Veth
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/proids-traffic-generator.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

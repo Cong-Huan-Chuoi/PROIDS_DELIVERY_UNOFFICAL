@@ -1,0 +1,5 @@
+[1mApache Maven 3.8.7[m
+Maven home: /usr/share/maven
+Java version: 17.0.21.1, vendor: Ubuntu, runtime: /usr/lib/jvm/java-17-openjdk-amd64
+Default locale: en_US, platform encoding: UTF-8
+OS name: "linux", version: "6.8.0-155-generic", arch: "amd64", family: "unix"

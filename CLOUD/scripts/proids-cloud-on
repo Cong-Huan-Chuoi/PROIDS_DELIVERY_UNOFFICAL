@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "$HOME/proids/.venv-ad1-py313/bin/activate"
+
+ROOT="$HOME/proids/2017v2"
+cd "$ROOT"
+
+echo "============================================================"
+echo "PRO-IDS CLOUD SERVER"
+echo "============================================================"
+
+if ss -H -ltn 'sport = :5050' | grep -q .; then
+    echo "ERROR: Port 5050 is already in use."
+    ss -ltnp 'sport = :5050'
+    exit 1
+fi
+
+LOG_DIR="$ROOT/results/runtime/cloud/$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$LOG_DIR"
+
+echo "Hostname : $(hostname)"
+echo "Python   : $(python --version)"
+echo "Endpoint : 10.10.0.2:5050"
+echo "Workers  : 12"
+echo "Queue    : 600"
+echo "Config   : config.cloud.yaml"
+echo "Log      : $LOG_DIR/cloud_server.log"
+echo "============================================================"
+
+python -u -B -m M5.cloud_server \
+    --config config.cloud.yaml \
+    2>&1 | tee "$LOG_DIR/cloud_server.log"

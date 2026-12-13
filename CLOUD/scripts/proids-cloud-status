@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+
+echo "========== PRO-IDS CLOUD STATUS =========="
+echo "Hostname: $(hostname)"
+
+echo
+echo "========== CLOUD PROCESS =========="
+pgrep -af '^[^ ]*python[^ ]* .*[-]m M5\.cloud_server' \
+    || echo "Cloud server is not running."
+
+echo
+echo "========== TCP LISTENER =========="
+ss -ltnp 'sport = :5050'
+
+echo
+echo "========== RESOURCE STATUS =========="
+free -h
+
+echo
+echo "========== NETWORK CONNECTIONS =========="
+ss -tnp 'sport = :5050'

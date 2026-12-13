@@ -1,0 +1,16 @@
+{
+  "p": 0.95,
+  "artifacts_dir": "models/latency/blocked_wide",
+  "edge": {
+    "balanced_no_ui": {
+      "eta_ms": 0.009741691865980173,
+      "n_cal": 20024
+    }
+  },
+  "cloud": {
+    "balanced_no_ui": {
+      "eta_ms": 0.0,
+      "n_cal": 15201
+    }
+  }
+}

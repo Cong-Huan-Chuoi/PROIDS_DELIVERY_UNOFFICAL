@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RATE="${1:-10}"
+PCAP="${2:-$HOME/captures/Friday_part001_clean.pcap}"
+LIMIT="${3:-0}"
+
+if ! [[ "$RATE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "ERROR: Invalid replay rate."
+    exit 1
+fi
+
+if ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Invalid packet limit."
+    exit 1
+fi
+
+test -f "$PCAP"
+
+if ! pgrep -f '^[^ ]*java .*cic\.cs\.unb\.ca\.ifm\.LiveCapture v-ein --ndjson$' >/dev/null; then
+    echo "ERROR: LiveCapture is not running."
+    echo "Run proids-edge-on first."
+    exit 1
+fi
+
+if ! pgrep -f '^[^ ]*python[^ ]* .*[-]m M5\.run_m5' >/dev/null; then
+    echo "ERROR: M5 runner is not running."
+    exit 1
+fi
+
+if pgrep -x tcpreplay >/dev/null; then
+    echo "ERROR: Traffic replay already running."
+    exit 1
+fi
+
+ARGS=(
+    -i v-gen
+    --mbps "$RATE"
+    --loop 1
+)
+
+if [[ "$LIMIT" -gt 0 ]]; then
+    ARGS+=(--limit "$LIMIT")
+fi
+
+echo "============================================================"
+echo "PRO-IDS TRAFFIC REPLAY"
+echo "============================================================"
+
+echo "PCAP       : $PCAP"
+echo "Rate       : $RATE Mbps"
+echo "Limit      : $LIMIT (0 = full file)"
+echo "Namespace  : gen"
+echo "Interface  : v-gen"
+
+read -r -p "Confirm [M5] READY and capture ready (y/N): " ANSWER
+
+if [[ "$ANSWER" != "y" && "$ANSWER" != "Y" ]]; then
+    echo "Replay cancelled."
+    exit 0
+fi
+
+echo "Replay start: $(date -Is)"
+
+sudo ip netns exec gen tcpreplay \
+    "${ARGS[@]}" \
+    "$PCAP"
+
+echo "Replay finished: $(date -Is)"
+echo "Waiting 5 seconds before capture shutdown..."
+
+sleep 5
+
+proids-edge-off

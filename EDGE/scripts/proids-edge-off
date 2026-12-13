@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if pgrep -x tcpreplay >/dev/null; then
+    echo "ERROR: tcpreplay is still running."
+    echo "Wait until traffic replay finishes."
+    exit 1
+fi
+
+mapfile -t PIDS < <(
+    pgrep -f '^[^ ]*java .*cic\.cs\.unb\.ca\.ifm\.LiveCapture v-ein --ndjson$' || true
+)
+
+if [[ "${#PIDS[@]}" -eq 0 ]]; then
+    echo "LiveCapture is not running."
+    exit 0
+fi
+
+if [[ "${#PIDS[@]}" -ne 1 ]]; then
+    echo "ERROR: Multiple LiveCapture processes detected."
+    printf '%s\n' "${PIDS[@]}"
+    exit 1
+fi
+
+sudo kill -TERM "${PIDS[0]}"
+
+echo "SIGTERM sent to LiveCapture PID ${PIDS[0]}."
+echo "Waiting for flow flushing and M5 queue draining."
+echo "Check the original Edge terminal for final results."
+echo "Do not terminate M5 manually."

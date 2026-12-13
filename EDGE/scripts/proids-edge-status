@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+
+echo "========== PRO-IDS EDGE STATUS =========="
+echo "Hostname: $(hostname)"
+
+echo
+echo "========== CICFLOWMETER =========="
+pgrep -af '^[^ ]*java .*cic\.cs\.unb\.ca\.ifm\.LiveCapture' \
+    || echo "LiveCapture is not running."
+
+echo
+echo "========== M5 RUNNER =========="
+pgrep -af '^[^ ]*python[^ ]* .*[-]m M5\.run_m5' \
+    || echo "M5 runner is not running."
+
+echo
+echo "========== TRAFFIC GENERATOR =========="
+pgrep -ax tcpreplay \
+    || echo "No active traffic replay."
+
+echo
+echo "========== NETWORK =========="
+ip -br addr show enp0s8
+ip -br addr show v-ein
+
+echo
+echo "========== CLOUD CONNECTIONS =========="
+ss -tnp 'dport = :5050'
+
+echo
+echo "========== RESOURCE STATUS =========="
+free -h
+
+echo
+echo "========== NETWORK SHAPING =========="
+tc -s qdisc show dev enp0s8

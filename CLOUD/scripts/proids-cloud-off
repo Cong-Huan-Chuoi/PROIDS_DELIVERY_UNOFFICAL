@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mapfile -t PIDS < <(
+    pgrep -f '^[^ ]*python[^ ]* .*[-]m M5\.cloud_server --config config\.cloud\.yaml$' || true
+)
+
+if [[ "${#PIDS[@]}" -eq 0 ]]; then
+    echo "PRO-IDS Cloud is not running."
+    exit 0
+fi
+
+if [[ "${#PIDS[@]}" -ne 1 ]]; then
+    echo "ERROR: Multiple Cloud server processes detected."
+    printf '%s\n' "${PIDS[@]}"
+    exit 1
+fi
+
+kill -TERM "${PIDS[0]}"
+
+echo "Shutdown signal sent to Cloud PID ${PIDS[0]}."

@@ -1,0 +1,123 @@
+{
+  "generated_utc": "2026-12-11T03:35:07+00:00",
+  "config": {
+    "p": 0.95,
+    "seed": 42,
+    "presets": {
+      "balanced": {
+        "n_estimators": 200,
+        "max_depth": 5,
+        "learning_rate": 0.05,
+        "min_samples_leaf": 10
+      }
+    },
+    "variants": [
+      "no_ui"
+    ],
+    "split_strategy": "random_70_15_15_wide_range",
+    "training_files": [
+      "data_collection/requests_rtt20.csv",
+      "data_collection/requests_rtt50.csv",
+      "data_collection/requests_rtt100.csv",
+      "data_collection/requests_rtt125.csv",
+      "data_collection/requests_rtt200.csv"
+    ],
+    "trained_rtt_range_ms": [
+      5.5,
+      208.5
+    ]
+  },
+  "results": [
+    {
+      "route": "edge",
+      "bucket_rtt_ms": 20,
+      "n": 19,
+      "er": 0.05263157894736842,
+      "mae": 3.828961028128903,
+      "q95_mean": 6.98445140910378,
+      "y_mean": 3.4789174738091933,
+      "eta_ms": 0.009741691865980173
+    },
+    {
+      "route": "edge",
+      "bucket_rtt_ms": 50,
+      "n": 1,
+      "er": 0.0,
+      "mae": 12.549738341021376,
+      "q95_mean": 12.68675234086849,
+      "y_mean": 0.13701399984711315,
+      "eta_ms": 0.009741691865980173
+    },
+    {
+      "route": "edge",
+      "bucket_rtt_ms": 125,
+      "n": 1290,
+      "er": 0.043410852713178294,
+      "mae": 4.237609169734862,
+      "q95_mean": 5.489660186741004,
+      "y_mean": 1.5287780403267852,
+      "eta_ms": 0.009741691865980173
+    },
+    {
+      "route": "edge",
+      "bucket_rtt_ms": 200,
+      "n": 2587,
+      "er": 0.04986470815616544,
+      "mae": 3.483525951796841,
+      "q95_mean": 4.267844076513056,
+      "y_mean": 0.9434227039476699,
+      "eta_ms": 0.009741691865980173
+    },
+    {
+      "route": "cloud",
+      "bucket_rtt_ms": 20,
+      "n": 28,
+      "er": 0.03571428571428571,
+      "mae": 21.77893815086471,
+      "q95_mean": 34.073464168010304,
+      "y_mean": 12.314563285924253,
+      "eta_ms": 0.0
+    },
+    {
+      "route": "cloud",
+      "bucket_rtt_ms": 50,
+      "n": 1,
+      "er": 0.0,
+      "mae": 57.536072772894485,
+      "q95_mean": 64.2106017752336,
+      "y_mean": 6.6745290023391135,
+      "eta_ms": 0.0
+    },
+    {
+      "route": "cloud",
+      "bucket_rtt_ms": 100,
+      "n": 2,
+      "er": 0.0,
+      "mae": 131.54175900151498,
+      "q95_mean": 137.7544955014619,
+      "y_mean": 6.212736499946914,
+      "eta_ms": 0.0
+    },
+    {
+      "route": "cloud",
+      "bucket_rtt_ms": 125,
+      "n": 2218,
+      "er": 0.045536519386834985,
+      "mae": 12.608850144389951,
+      "q95_mean": 148.34496913130957,
+      "y_mean": 136.37159975742975,
+      "eta_ms": 0.0
+    },
+    {
+      "route": "cloud",
+      "bucket_rtt_ms": 200,
+      "n": 4743,
+      "er": 0.05249841872232764,
+      "mae": 9.151504370486732,
+      "q95_mean": 216.61481218571606,
+      "y_mean": 208.28604706808332,
+      "eta_ms": 0.0
+    }
+  ],
+  "notes": "GBM trained on full RTT range [5.5, 208.5]ms (interpolation only). Replaces models/latency/blocked/ for production use when inference RTT stays within [5, 208]. For RTT > 208ms, still needs Hybrid or wider training range."
+}

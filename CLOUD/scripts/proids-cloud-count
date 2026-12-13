@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+INTERFACE="enp0s8"
+EDGE_IP="10.10.0.1"
+CLOUD_IP="10.10.0.2"
+PORT="5050"
+
+if ! ss -H -ltn "sport = :$PORT" | grep -q .; then
+    echo "ERROR: Cloud is not listening on port $PORT."
+    echo "Run proids-cloud-on first."
+    exit 1
+fi
+
+echo "============================================================"
+echo "PRO-IDS CLOUD PACKET COUNTER"
+echo "============================================================"
+echo "Interface : $INTERFACE"
+echo "Source    : $EDGE_IP"
+echo "Target    : $CLOUD_IP:$PORT"
+echo "Mode      : Incoming TCP packets"
+echo "============================================================"
+echo "Waiting for incoming packets..."
+echo
+
+sudo tcpdump \
+    -i "$INTERFACE" \
+    -Q in \
+    -nn \
+    -q \
+    -l \
+    "tcp and src host $EDGE_IP and dst host $CLOUD_IP and dst port $PORT" \
+| awk '{print ++count; fflush()}'
+

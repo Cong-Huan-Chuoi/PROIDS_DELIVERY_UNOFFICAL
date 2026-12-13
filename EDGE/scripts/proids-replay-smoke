@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec proids-replay \
+    "${1:-10}" \
+    "${2:-$HOME/captures/Friday_part001_clean.pcap}" \
+    5000

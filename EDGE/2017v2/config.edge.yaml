@@ -1,0 +1,215 @@
+project:
+  name: PRO-IDS-CICIDS2017v2
+  feature_dim: 77
+m1:
+  input:
+    mode: stdin
+    csv_path: /home/huanchuoi10k/proids/features/part001/Friday_part001_clean.pcap_ISCX_features77.csv
+    encoding: utf-8-sig
+    num_requests: null
+    repeat_source: false
+    request_id_column: request_id
+    timestamp_column: timestamp
+    deadline_column: deadline_budget_ms
+    label_column: null
+    default_deadline_ms: 50.0
+    preprocessing_version: cicids2017v2-77f-input-as-provided-v1
+    invalid_row_policy: drop
+  preprocessing:
+    input_representation: raw
+    scaler_path: /mnt/proids_shared/preprocessing/CICIDS2017v2_scaler.joblib
+  arrival:
+    mode: unpaced
+    rate_per_sec: null
+    pace: false
+    open_loop: true
+    seed: 2026
+  ingress:
+    queue_capacity: 1000
+    overflow_policy: drop_newest
+  deadline_assignment:
+    enabled: true
+    mode: service_aware
+    seed: 2026
+    respect_source_deadline: true
+    fixed:
+      value_ms: 50.0
+    uniform:
+      min_ms: 50.0
+      max_ms: 250.0
+    discrete:
+      values_ms:
+      - 50
+      - 100
+      - 150
+      - 200
+      - 250
+      weights:
+      - 0.2
+      - 0.2
+      - 0.2
+      - 0.2
+      - 0.2
+    service_aware:
+      distribution: uniform
+      variation_ratio: 0.2
+      services:
+        dns:
+          nominal_ms: 50.0
+        ntp:
+          nominal_ms: 50.0
+        mdns:
+          nominal_ms: 50.0
+        llmnr:
+          nominal_ms: 50.0
+        kerberos:
+          nominal_ms: 100.0
+        ssh:
+          nominal_ms: 100.0
+        telnet:
+          nominal_ms: 100.0
+        web:
+          nominal_ms: 150.0
+        ldap:
+          nominal_ms: 150.0
+        netbios:
+          nominal_ms: 150.0
+        rpc:
+          nominal_ms: 150.0
+        smb:
+          nominal_ms: 150.0
+        database:
+          nominal_ms: 150.0
+        mail:
+          nominal_ms: 200.0
+        ftp:
+          nominal_ms: 250.0
+        other:
+          nominal_ms: 150.0
+m2:
+  enabled: true
+  sampling_interval_ms: 500
+  ema:
+    enabled: true
+    alpha: 0.3
+  utilization:
+    source: system_cpu
+  edge:
+    enabled: true
+    workers: 4
+    queue_capacity: 200
+  cloud:
+    enabled: true
+    workers: 12
+    queue_capacity: 600
+    max_outstanding: 612
+    queue_mode: events
+    remote_telemetry: true
+  network:
+    initial_rtt_ms: 5.0
+  state:
+    max_history: 100
+    max_cloud_telemetry_age_ms: 1500.0
+    unknown_cloud_age_ms: 2000.0
+  logging:
+    enabled: true
+    format: jsonl
+    filename: m2_monitoring.jsonl
+    output_dir: results/M2
+m3:
+  enabled: true
+  common:
+    feature_dim: 77
+    strict_feature_validation: true
+  risk:
+    enabled: true
+    edge:
+      model: models/risk_gbm_r2/risk_predictor_edge.joblib
+    cloud:
+      model: models/risk_gbm_r2/risk_predictor_cloud.joblib
+    metadata: models/risk_gbm_r2/risk_predictor_metadata.json
+    cost:
+      C_FN: 8.0
+      C_FP: 1.0
+      C_MAX: 8.0
+  latency:
+    enabled: true
+    variant: blocked_wide
+    model_selection:
+      mode: balanced
+      ui: false
+    quantile: 0.95
+    require_verified_rtt_semantics: true
+    require_measured_rtt: true
+    require_matching_m2_semantics: true
+    require_exact_cloud_queue: true
+    variants:
+      blocked_wide:
+        edge:
+          balanced_no_ui: models/latency/blocked_wide/edge/balanced_no_ui.joblib
+        cloud:
+          balanced_no_ui: models/latency/blocked_wide/cloud/balanced_no_ui.joblib
+    metadata:
+      collection: models/latency/blocked_wide/collect_metadata.json
+      training: models/latency/blocked_wide/train_metadata.json
+      calibration: models/latency/blocked_wide/calibration.json
+    training_data:
+      enabled: false
+  system_state:
+    source: M2.SystemMonitor.get_state
+    rtt:
+      field: rtt_ms
+      source_field: rtt_source
+      semantics: edge_round_trip_ms_minus_cloud_residence_ms_network_only
+      measured_sources:
+      - measured
+      - measured_ema
+    required:
+    - q_e
+    - q_c
+    - u_e
+    - u_c
+    - lambda_hat
+    - mu_e_hat
+    - mu_c_hat
+    - rtt_ms
+    - tau_hat_bps
+    - h_c_ms
+    cloud_additional: null
+m4:
+  enabled: true
+  require_state_timestamp: false
+  max_state_age_ms: 2000.0
+  policy:
+    c_max: 8.0
+    risk_value_unit: auto
+    lambda_t: 1.0
+    lambda_b: 0.1
+    b_ref_bytes: 1024.0
+    cloud_response_bytes: 128.0
+    delta_edge_ms: 0.0
+    delta_cloud_ms: 0.0
+    max_cloud_telemetry_age_ms: 1500.0
+    require_exact_cloud_queue: true
+    tie_epsilon: 1.0e-12
+  logger:
+    enabled: true
+    path: M4/results/m4_decisions.jsonl
+
+# M5 deployment configuration
+m5:
+  output_dir: results/M5
+  edge:
+    workers: 4
+    queue_size: 200
+    model: models/detector/AD1v2_int7.npz
+  cloud:
+    workers: 12
+    queue_size: 600
+  network:
+    host: 10.10.0.2
+    port: 5050
+    uplink_workers: 12
+    timeout_s: 30.0
+    probe_interval_ms: 500
+    probe_timeout_s: 1.0

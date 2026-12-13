@@ -1,0 +1,283 @@
+{
+  "generated_utc": "2026-11-22T14:56:30.167536+00:00",
+  "configuration": {
+    "p": 0.95,
+    "target": "latency_dispatch_ms",
+    "target_semantics": "edge_dispatch_to_complete_result_received",
+    "rtt_semantics": "edge_round_trip_ms_minus_cloud_residence_ms_network_only",
+    "split_strategy": "random_70_15_15_wide_range",
+    "seed": 42,
+    "b_i_formula": "M1 FlowRequest.request_size_bytes",
+    "b_i_value": 1611.0,
+    "b_i_note": "M1 request_size_bytes is used per request; b_i_value is only a fallback.",
+    "s_t_fields_edge": [
+      "q_e",
+      "q_c",
+      "u_e",
+      "u_c",
+      "lambda_hat",
+      "mu_e_hat",
+      "mu_c_hat",
+      "rtt_ms",
+      "tau_hat_bps",
+      "h_c_ms"
+    ],
+    "s_t_fields_cloud": [
+      "q_e",
+      "q_c",
+      "u_e",
+      "u_c",
+      "lambda_hat",
+      "mu_e_hat",
+      "mu_c_hat",
+      "rtt_ms",
+      "tau_hat_bps",
+      "n_c",
+      "h_c_ms"
+    ],
+    "cloud_n_c_imputation": "missing or non-finite n_c -> 0.0",
+    "edge_feature_count": 31,
+    "cloud_feature_count": 32,
+    "x_columns_edge": [
+      "q_e",
+      "q_c",
+      "u_e",
+      "u_c",
+      "lambda_hat",
+      "mu_e_hat",
+      "mu_c_hat",
+      "rtt_ms",
+      "tau_hat_bps",
+      "h_c_ms",
+      "Flow Packets/s",
+      "ACK Flag Count",
+      "Bwd Header Length",
+      "Bwd Avg Bulk Rate",
+      "Subflow Fwd Bytes",
+      "Bwd IAT Min",
+      "Active Min",
+      "Idle Mean",
+      "Bwd IAT Total",
+      "Flow IAT Max",
+      "SYN Flag Count",
+      "Total Fwd Packets",
+      "Flow IAT Std",
+      "Fwd Header Length",
+      "Active Max",
+      "Subflow Bwd Packets",
+      "ECE Flag Count",
+      "Bwd Packet Length Std",
+      "Flow IAT Mean",
+      "Fwd Avg Bulk Rate",
+      "b_i"
+    ],
+    "x_columns_cloud": [
+      "q_e",
+      "q_c",
+      "u_e",
+      "u_c",
+      "lambda_hat",
+      "mu_e_hat",
+      "mu_c_hat",
+      "rtt_ms",
+      "tau_hat_bps",
+      "n_c",
+      "h_c_ms",
+      "Protocol",
+      "Flow Duration",
+      "Total Fwd Packets",
+      "Total Backward Packets",
+      "Total Length of Fwd Packets",
+      "Total Length of Bwd Packets",
+      "Fwd Packet Length Max",
+      "Fwd Packet Length Min",
+      "Fwd Packet Length Mean",
+      "Fwd Packet Length Std",
+      "Bwd Packet Length Max",
+      "Bwd Packet Length Min",
+      "Bwd Packet Length Mean",
+      "Bwd Packet Length Std",
+      "Flow Bytes/s",
+      "Flow Packets/s",
+      "Flow IAT Mean",
+      "Flow IAT Std",
+      "Flow IAT Max",
+      "Flow IAT Min",
+      "b_i"
+    ],
+    "top20_edge_idx": [
+      15,
+      47,
+      35,
+      60,
+      62,
+      29,
+      72,
+      73,
+      25,
+      18,
+      44,
+      2,
+      17,
+      34,
+      71,
+      63,
+      50,
+      13,
+      16,
+      57
+    ],
+    "top20_cloud_idx": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ],
+    "top20_edge_features": [
+      "Flow Packets/s",
+      "ACK Flag Count",
+      "Bwd Header Length",
+      "Bwd Avg Bulk Rate",
+      "Subflow Fwd Bytes",
+      "Bwd IAT Min",
+      "Active Min",
+      "Idle Mean",
+      "Bwd IAT Total",
+      "Flow IAT Max",
+      "SYN Flag Count",
+      "Total Fwd Packets",
+      "Flow IAT Std",
+      "Fwd Header Length",
+      "Active Max",
+      "Subflow Bwd Packets",
+      "ECE Flag Count",
+      "Bwd Packet Length Std",
+      "Flow IAT Mean",
+      "Fwd Avg Bulk Rate"
+    ],
+    "top20_cloud_features": [
+      "Protocol",
+      "Flow Duration",
+      "Total Fwd Packets",
+      "Total Backward Packets",
+      "Total Length of Fwd Packets",
+      "Total Length of Bwd Packets",
+      "Fwd Packet Length Max",
+      "Fwd Packet Length Min",
+      "Fwd Packet Length Mean",
+      "Fwd Packet Length Std",
+      "Bwd Packet Length Max",
+      "Bwd Packet Length Min",
+      "Bwd Packet Length Mean",
+      "Bwd Packet Length Std",
+      "Flow Bytes/s",
+      "Flow Packets/s",
+      "Flow IAT Mean",
+      "Flow IAT Std",
+      "Flow IAT Max",
+      "Flow IAT Min"
+    ],
+    "cloud_queue_mode": "events",
+    "q_c_is_proxy": false,
+    "utilization_source": "system_cpu",
+    "trained_rtt_range_ms": [
+      5.5,
+      208.5
+    ],
+    "generated_by": "train_gbm_wide_range.py"
+  },
+  "split_info": {
+    "edge": {
+      "strategy": "blocked_by_run_70_15_15",
+      "per_run": {
+        "m5_20261122T101251_05089232": {
+          "total": 39927,
+          "train": 27948,
+          "cal": 5989,
+          "test": 5990,
+          "ordering": "dispatch_order"
+        },
+        "m5_20261122T110935_bd196b31": {
+          "total": 34841,
+          "train": 24388,
+          "cal": 5226,
+          "test": 5227,
+          "ordering": "dispatch_order"
+        },
+        "m5_20261122T120539_783b112a": {
+          "total": 20666,
+          "train": 14466,
+          "cal": 3099,
+          "test": 3101,
+          "ordering": "dispatch_order"
+        }
+      }
+    },
+    "cloud": {
+      "strategy": "blocked_by_run_70_15_15",
+      "per_run": {
+        "m5_20261122T101251_05089232": {
+          "total": 9823,
+          "train": 6876,
+          "cal": 1473,
+          "test": 1474,
+          "ordering": "dispatch_order"
+        },
+        "m5_20261122T110935_bd196b31": {
+          "total": 15090,
+          "train": 10563,
+          "cal": 2263,
+          "test": 2264,
+          "ordering": "dispatch_order"
+        },
+        "m5_20261122T120539_783b112a": {
+          "total": 29293,
+          "train": 20505,
+          "cal": 4393,
+          "test": 4395,
+          "ordering": "dispatch_order"
+        }
+      }
+    }
+  },
+  "data_stats": {
+    "edge": {
+      "N": 95434,
+      "y_mean": 0.2667805657410332,
+      "y_p95": 0.2682113504306452
+    },
+    "cloud": {
+      "N": 54206,
+      "y_mean": 6.684150377654529,
+      "y_p95": 7.575417001589813
+    }
+  },
+  "sources": {
+    "total_lines_read": 149640,
+    "kept": 149640,
+    "kept_by_route": {
+      "edge": 95434,
+      "cloud": 54206
+    },
+    "skipped_by_reason": {},
+    "files": [
+      "/home/cuo/pro-ids-huan/models/latency/retraining/latency_observations_combined.jsonl"
+    ]
+  }
+}
