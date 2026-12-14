@@ -4,7 +4,7 @@ project:
 m1:
   input:
     mode: stdin
-    csv_path: /home/huanchuoi10k/proids/features/part001/Friday_part001_clean.pcap_ISCX_features77.csv
+    csv_path: ../features/input.csv
     encoding: utf-8-sig
     num_requests: null
     repeat_source: false
@@ -17,7 +17,7 @@ m1:
     invalid_row_policy: drop
   preprocessing:
     input_representation: raw
-    scaler_path: /mnt/proids_shared/preprocessing/CICIDS2017v2_scaler.joblib
+    scaler_path: ../PREPROCESSING/CICIDS2017v2_scaler.joblib
   arrival:
     mode: unpaced
     rate_per_sec: null

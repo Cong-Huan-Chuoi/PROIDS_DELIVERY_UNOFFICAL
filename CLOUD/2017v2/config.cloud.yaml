@@ -1,7 +1,7 @@
 cloud_service:
   host: 10.10.0.2
   port: 5050
-  model: /home/huanchuoi11k/proids/models/AD1v2_model.joblib
+  model: ../models/AD1v2_model.joblib
   workers: 12
   queue_size: 600
   max_connections: 768

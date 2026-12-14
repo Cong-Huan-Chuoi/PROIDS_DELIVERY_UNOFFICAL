@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+WAIT_SECONDS=150
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "Usage: proids-replay-auto <pcap_file> [packet_limit]"
+    echo
+    echo "Examples:"
+    echo "  proids-replay-auto example.pcapng"
+    echo "  proids-replay-auto /data/example.pcap"
+    echo "  proids-replay-auto example.pcapng 1000"
+    exit 1
+fi
+
+INPUT="$1"
+LIMIT="${2:-0}"
+
+
+# Portable PCAP path resolution
+resolve_pcap() {
+    local input="$1"
+    local candidate
+    local -a candidates=("$input")
+
+    if [[ "$input" != /* ]]; then
+        candidates+=(
+            "$HOME/captures/$input"
+            "/mnt/pcap_split/$input"
+        )
+    fi
+
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "$candidate" && -r "$candidate" ]]; then
+            case "${candidate,,}" in
+                *.pcap|*.pcapng)
+                    realpath -- "$candidate"
+                    return 0
+                    ;;
+                *)
+                    echo "ERROR: Expected a .pcap or .pcapng file." >&2
+                    return 1
+                    ;;
+            esac
+        fi
+    done
+
+    echo "ERROR: PCAP file not found or unreadable." >&2
+    echo "Input: $input" >&2
+    echo "Searched locations:" >&2
+
+    for candidate in "${candidates[@]}"; do
+        echo "  $candidate" >&2
+    done
+
+    echo "Provide a valid filename or absolute path." >&2
+    return 1
+}
+
+PCAP="$(resolve_pcap "$INPUT")"
+
+# Validate packet limit
+if ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Invalid packet limit."
+    exit 1
+fi
+
+# Validate required commands
+for cmd in tcpreplay capinfos ip pgrep proids-edge-off; do
+    if ! command -v "$cmd" >/dev/null; then
+        echo "ERROR: Missing command: $cmd"
+        exit 1
+    fi
+done
+
+echo "============================================================"
+echo "PRO-IDS | AUTOMATIC ORIGINAL TIMING REPLAY"
+echo "============================================================"
+
+echo "File          : $PCAP"
+echo "Timing mode   : ORIGINAL TIMESTAMPS"
+echo "Multiplier    : 1.0x"
+echo "Packet limit  : $LIMIT (0 = full file)"
+echo "Namespace     : gen"
+echo "Interface     : v-gen"
+echo "Shutdown wait : $WAIT_SECONDS seconds"
+
+echo
+echo "========== PCAP INFORMATION =========="
+
+capinfos "$PCAP"
+
+echo
+echo "========== SYSTEM CHECK =========="
+
+if ! pgrep -f '^[^ ]*java .*cic\.cs\.unb\.ca\.ifm\.LiveCapture v-ein --ndjson$' >/dev/null; then
+    echo "ERROR: LiveCapture is not running."
+    echo "Run proids-edge-on first."
+    exit 1
+fi
+
+echo "[PASS] LiveCapture"
+
+if ! pgrep -f '^[^ ]*python[^ ]* .*[-]m M5\.run_m5' >/dev/null; then
+    echo "ERROR: M5 runner is not running."
+    exit 1
+fi
+
+echo "[PASS] M5 runner"
+
+if pgrep -x tcpreplay >/dev/null; then
+    echo "ERROR: Another replay is running."
+    exit 1
+fi
+
+echo "[PASS] No concurrent replay"
+
+sudo -v
+
+sudo ip netns exec gen ip link show v-gen >/dev/null
+ip link show v-ein >/dev/null
+
+echo "[PASS] Generator and capture interfaces"
+
+# Verify expected isolated generator network
+if [[ -n "$(sudo ip netns exec gen ip route show default)" ]] ||
+   [[ -n "$(sudo ip netns exec gen ip -6 route show default)" ]]; then
+    echo "ERROR: Generator has a default route."
+    exit 1
+fi
+
+if [[ "$(sysctl -n net.ipv4.ip_forward)" != "0" ]] ||
+   [[ "$(sysctl -n net.ipv6.conf.all.forwarding)" != "0" ]]; then
+    echo "ERROR: IP forwarding is enabled."
+    exit 1
+fi
+
+echo "[PASS] Generator route and forwarding checks"
+
+echo
+read -r -p "Confirm [M5] READY and capture ready (y/N): " ANSWER
+
+if [[ "$ANSWER" != "y" && "$ANSWER" != "Y" ]]; then
+    echo "Replay cancelled."
+    exit 0
+fi
+
+# Maintain sudo authentication
+sudo -v
+
+(
+    while sleep 60; do
+        sudo -n -v || {
+            echo "WARNING: sudo refresh failed." >&2
+            exit 1
+        }
+    done
+) &
+
+SUDO_KEEPALIVE_PID=$!
+
+cleanup_sudo_keepalive() {
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    wait "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+}
+
+trap cleanup_sudo_keepalive EXIT
+
+echo "[INFO] Sudo keepalive enabled."
+
+ARGS=(
+    -i v-gen
+    --multiplier=1.0
+    --loop=1
+)
+
+if [[ "$LIMIT" -gt 0 ]]; then
+    ARGS+=(--limit="$LIMIT")
+fi
+
+echo
+echo "============================================================"
+echo "REPLAY STARTED"
+echo "============================================================"
+
+START=$(date +%s)
+
+echo "Replay start: $(date -Is)"
+
+sudo ip netns exec gen tcpreplay \
+    "${ARGS[@]}" \
+    "$PCAP"
+
+END=$(date +%s)
+
+echo
+echo "============================================================"
+echo "REPLAY FINISHED"
+echo "============================================================"
+
+echo "Replay finished : $(date -Is)"
+echo "Replay duration : $((END - START)) seconds"
+
+echo
+echo "Waiting $WAIT_SECONDS seconds for natural flow expiration..."
+
+sleep "$WAIT_SECONDS"
+
+echo
+echo "Stopping LiveCapture..."
+
+proids-edge-off
+
+echo
+echo "Waiting for M5 queue draining."
+echo "Check the original Edge terminal for final results."
+echo "Do not terminate M5 manually."
+

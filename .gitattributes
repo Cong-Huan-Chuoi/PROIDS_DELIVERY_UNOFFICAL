@@ -1,0 +1,6 @@
+
+EDGE/scripts/proids-* text eol=lf
+
+CLOUD/scripts/proids-* text eol=lf
+
+TESTBED/proids-traffic-generator.sh text eol=lf

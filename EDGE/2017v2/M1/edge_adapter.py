@@ -35,7 +35,7 @@ from M1.schema import FEATURE_COLUMNS, normalize_column_name
 # ============================================================
 
 DEFAULT_SCALER = Path(
-    "/mnt/proids_shared/preprocessing/CICIDS2017v2_scaler.joblib"
+    Path(__file__).resolve().parents[2] / "PREPROCESSING" / "CICIDS2017v2_scaler.joblib"
 )
 
 PREPROCESSING_VERSION = (

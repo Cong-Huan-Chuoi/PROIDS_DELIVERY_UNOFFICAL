@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec proids-replay \
-    "${1:-10}" \
-    "${2:-$HOME/captures/Friday_part001_clean.pcap}" \
-    5000
+if [[ $# -ne 2 ]]; then
+    echo "Usage: proids-replay-smoke <Mbps> <pcap_file>"
+    echo
+    echo "Examples:"
+    echo "  proids-replay-smoke 10 example.pcap"
+    echo "  proids-replay-smoke 20 /data/example.pcapng"
+    echo
+    echo "Packet limit: 5000"
+    exit 1
+fi
+
+exec proids-replay "$1" "$2" 5000

@@ -25,6 +25,7 @@ This repository contains the deployed implementation, inference models, network 
 - [10. Configuration](#10-configuration)
 - [11. Runtime Results](#11-runtime-results)
 - [12. Known Limitations](#12-known-limitations)
+- [13. Troubleshooting](#13-troubleshooting)
 
 ## 1. System Architecture
 
@@ -165,6 +166,15 @@ Project-specific Java source files include:
 
 LiveCapture produces NDJSON flow records through standard output.
 
+`PacketReader.java` uses `ThreadLocal` to reuse protocol objects
+during packet processing.
+
+In the B4.2 consistency test, the optimized implementation
+produced identical values for all 77 features and the same
+output feature SHA256 as the baseline.
+
+Recompile CICFlowMeter after updating the Java source files.
+
 ## 5. Testbed Environment
 
 | Component | Edge | Cloud |
@@ -182,6 +192,7 @@ Additional Edge dependencies:
 - Apache Maven
 - jNetPcap 1.4.r1425
 - tcpreplay
+- capinfos (wireshark-common)
 - tcpdump
 - iproute2
 - libpcap
@@ -212,6 +223,7 @@ sudo apt install -y \
     maven \
     libpcap-dev \
     tcpreplay \
+    wireshark-common \
     tcpdump \
     iproute2
 ```
@@ -235,11 +247,25 @@ install -m 755 EDGE/scripts/proids-* "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Update `scaler_path` in `~/proids/2017v2/config.edge.yaml` to the absolute local scaler path.
+Verify the scaler and replay utilities:
 
-```text
-/home/<username>/proids/PREPROCESSING/CICIDS2017v2_scaler.joblib
+```bash
+test -s "$HOME/proids/PREPROCESSING/CICIDS2017v2_scaler.joblib" && echo "Scaler OK"
+
+command -v tcpreplay
+command -v capinfos
 ```
+
+The default configuration uses a relative path:
+
+```yaml
+scaler_path: ../PREPROCESSING/CICIDS2017v2_scaler.joblib
+```
+
+No username changes or shared folders are required when using
+the installation layout above.
+
+Ensure that `~/.local/bin` is available in new terminal sessions.
 
 ### 6.3 Cloud Installation
 
@@ -261,6 +287,23 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Ensure that `~/.local/bin` is available in PATH for new terminal sessions.
+
+Verify the Cloud model:
+
+```bash
+test -s "$HOME/proids/models/AD1v2_model.joblib" && echo "Cloud model OK"
+```
+
+Default Cloud configuration:
+
+```yaml
+model: ../models/AD1v2_model.joblib
+```
+
+The `proids-cloud-on` script changes the working directory to
+`$HOME/proids/2017v2` before starting the server.
+
+If the model is missing, verify the `CLOUD/models` installation step.
 
 ### 6.4 Traffic Generator
 
@@ -339,25 +382,86 @@ Wait for:
 
 ### Step 3 – Replay Traffic
 
-Edge terminal 2:
+Open a second terminal on Edge.
+
+Wait for `[M5] READY` in the first Edge terminal and confirm that
+LiveCapture is running before starting replay.
+
+Replace `example.pcap` with an actual capture filename or path.
+
+#### 3.1 Smoke test
 
 ```bash
-proids-replay-smoke
+proids-replay-smoke 10 example.pcap
 ```
 
-The smoke test replays up to 5,000 packets at 10 Mbps.
+Replay up to 5,000 packets at 10 Mbps.
 
-Full replay:
+#### 3.2 Fixed-rate replay
 
 ```bash
-proids-replay
+proids-replay 20 example.pcap
 ```
 
-Custom replay:
+Replay the entire file at a target rate of 20 Mbps.
+
+Limit the number of packets:
 
 ```bash
-proids-replay 20 "$HOME/captures/Friday_part001_clean.pcap"
+proids-replay 20 example.pcap 10000
 ```
+
+Syntax:
+
+```text
+proids-replay <Mbps> <pcap_file> [packet_limit]
+```
+
+A packet limit of zero selects the entire file.
+
+#### 3.3 Original-timing replay
+
+```bash
+proids-replay-auto example.pcapng
+```
+
+Optionally limit the number of packets:
+
+```bash
+proids-replay-auto example.pcapng 10000
+```
+
+This mode uses the original capture timestamps with a 1.0x
+multiplier. Actual replay timing depends on system capacity.
+
+The script checks PCAP information using `capinfos`, verifies
+LiveCapture and M5, checks interfaces and performs network
+isolation checks.
+
+| Mode | Timing | Packet limit |
+|---|---|---|
+| Smoke | User-defined Mbps | 5,000 |
+| Replay | User-defined Mbps | Optional |
+| Auto | Original timestamps, 1.0x | Optional |
+
+#### 3.4 After replay
+
+The replay scripts perform the following sequence:
+
+1. Finish packet transmission.
+2. Wait 150 seconds to allow active flows to expire naturally.
+3. Invoke `proids-edge-off` to stop capture.
+4. Allow M5 to process remaining queued requests.
+
+Keep the Edge terminal open and avoid terminating M5 manually.
+
+Check the final results in the `proids-edge-on` terminal.
+
+Restart Edge before each independent replay run.
+
+Replay speed in Mbps controls incoming packet traffic.
+The M1 arrival rate in flows per second depends on traffic
+characteristics and flow expiration.
 
 ### Step 4 – Monitor Cloud
 
@@ -371,13 +475,17 @@ The counter measures incoming TCP packets. Multiple packets may belong to a sing
 
 ### Step 5 – Stop Services
 
-Edge:
+Replay scripts automatically stop capture after the 150-second wait.
+
+To stop capture manually on Edge:
 
 ```bash
 proids-edge-off
 ```
 
-Cloud:
+Wait for M5 to finish processing before stopping Cloud.
+
+On Cloud:
 
 ```bash
 proids-cloud-off
@@ -392,6 +500,7 @@ proids-cloud-off
 | proids-edge-status | Check Edge |
 | proids-replay | Replay PCAP |
 | proids-replay-smoke | Replay up to 5,000 packets |
+| proids-replay-auto | Replay using original capture timestamps |
 | proids-cloud-on | Start Cloud |
 | proids-cloud-off | Stop Cloud |
 | proids-cloud-status | Check Cloud |
@@ -401,15 +510,37 @@ proids-cloud-off
 
 The original experiments use CICIDS2017 traffic.
 
-PCAP datasets are excluded from the repository.
+PCAP datasets are excluded from the repository. Users must
+provide authorized capture files for isolated experiments.
 
-Default replay path:
+The replay scripts accept `.pcap` and `.pcapng` extensions.
+The capture must be compatible with the installed tcpreplay version.
 
-```text
-~/captures/Friday_part001_clean.pcap
+No specific filename or day of the week is required.
+
+### File lookup order
+
+1. Explicit path or current working directory.
+2. `$HOME/captures/`.
+3. `/mnt/pcap_split/` when available.
+
+Examples:
+
+```bash
+proids-replay 10 Monday.pcap
+proids-replay 20 "$HOME/captures/Tuesday.pcap"
+proids-replay-auto "/data/captures/example.pcapng"
 ```
 
-Users must provide an authorized PCAP file.
+Inspect capture information before replay:
+
+```bash
+capinfos "$HOME/captures/Monday.pcap"
+```
+
+The supplied models and scaler are based on CICIDS2017 and its
+77-feature representation. Other datasets require evaluation of
+feature compatibility and model generalization.
 
 ## 10. Configuration
 
@@ -423,6 +554,22 @@ CLOUD/2017v2/config.cloud.yaml
 Review local filesystem paths, network addresses and model paths before deployment.
 
 The default deadline is 50 ms. Service-aware deadline assignment may override this value.
+
+### Relative paths
+
+The startup scripts use `$HOME/proids/2017v2` as the working directory.
+
+| Component | Default path |
+|---|---|
+| Edge scaler | `../PREPROCESSING/CICIDS2017v2_scaler.joblib` |
+| Cloud model | `../models/AD1v2_model.joblib` |
+| Edge detector | `models/detector/AD1v2_int7.npz` |
+| Optional CSV | `../features/input.csv` |
+
+M1 uses `stdin` by default. A CSV file is required only when
+switching to CSV input mode.
+
+Review IP addresses and ports when using a different network layout.
 
 ## 11. Runtime Results
 
@@ -450,6 +597,38 @@ Runtime outputs support evaluation of:
 - Complete model training pipelines are excluded.
 - A fresh deployment from this repository has not yet been independently validated.
 
+## 13. Troubleshooting
+
+| Error | Recommended action |
+|---|---|
+| Cloud FP32 detector not found | Verify `$HOME/proids/models/AD1v2_model.joblib` |
+| Scaler not found | Verify `$HOME/proids/PREPROCESSING/CICIDS2017v2_scaler.joblib` |
+| PCAP file not found | Provide an absolute path and check read permissions |
+| LiveCapture is not running | Start `proids-edge-on` and inspect Java logs |
+| M5 runner is not running | Check the Edge terminal and Cloud status |
+| Missing command: capinfos | Install `wireshark-common` |
+| Command not found | Check PATH and `$HOME/.local/bin` |
+| Port 5050 is already in use | Check `proids-cloud-status` and the listening process |
+| Generator has a default route | Review network isolation before replay |
+
+### Edge diagnostics
+
+```bash
+proids-edge-status
+command -v tcpreplay
+command -v capinfos
+ls -lh "$HOME/proids/PREPROCESSING/"
+```
+
+### Cloud diagnostics
+
+```bash
+proids-cloud-status
+ls -lh "$HOME/proids/models/"
+ss -ltn | grep ':5050'
+```
+
+
 ---
 
 This repository is intended for academic research and experimental evaluation in controlled environments.
@@ -457,3 +636,5 @@ This repository is intended for academic research and experimental evaluation in
 Review third-party licenses and model provenance before reuse.
 
 **English** | [Tiếng Việt](README.vi.md)
+
+<!-- PROIDS-DELIVERY-REPLAY-V2 -->

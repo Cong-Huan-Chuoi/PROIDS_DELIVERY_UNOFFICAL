@@ -189,19 +189,73 @@ public final class LiveCapture {
 
         StringBuilder errbuf = new StringBuilder();
 
-        final Pcap pcap = Pcap.openLive(
-                device,
-                SNAPLEN,
-                Pcap.MODE_PROMISCUOUS,
-                READ_TIMEOUT_MS,
-                errbuf
-        );
+        final long captureBufferBytes = 64L * 1024L * 1024L;
+
+        final Pcap pcap = Pcap.create(device, errbuf);
 
         if (pcap == null) {
             throw new IllegalStateException(
-                    "Cannot open interface "
-                    + device + ": " + errbuf
+                    "Cannot create capture: " + errbuf
             );
+        }
+
+        try {
+            int rc;
+
+            rc = pcap.setSnaplen(SNAPLEN);
+            if (rc != 0) {
+                throw new IllegalStateException(
+                        "setSnaplen failed: " + rc
+                );
+            }
+
+            rc = pcap.setPromisc(Pcap.MODE_PROMISCUOUS);
+            if (rc != 0) {
+                throw new IllegalStateException(
+                        "setPromisc failed: " + rc
+                );
+            }
+
+            rc = pcap.setTimeout(READ_TIMEOUT_MS);
+            if (rc != 0) {
+                throw new IllegalStateException(
+                        "setTimeout failed: " + rc
+                );
+            }
+
+            rc = pcap.setBufferSize(captureBufferBytes);
+            if (rc != 0) {
+                throw new IllegalStateException(
+                        "setBufferSize failed: " + rc
+                );
+            }
+
+            rc = pcap.activate();
+
+            if (rc < 0) {
+                throw new IllegalStateException(
+                        "activate failed: " + rc + " " + pcap.getErr()
+                );
+            }
+
+            if (rc > 0) {
+                System.err.println(
+                        "[WARNING] activate: " + rc
+                        + " " + pcap.getErr()
+                );
+            }
+
+            System.err.println(
+                    "[LIVE] Capture buffer requested: 64 MiB"
+            );
+
+            System.err.println(
+                    "[LIVE] Capture activation result: " + rc
+            );
+
+        } catch (RuntimeException | Error e) {
+            pcap.close();
+            throw e;
         }
 
         configureFlowListener(pcap);

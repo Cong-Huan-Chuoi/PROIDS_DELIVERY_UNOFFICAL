@@ -305,11 +305,17 @@ private BasicPacketInfo getIpv4Info(PcapPacket packet) {
 	 * It doesn't matter just using a static IdGenerator for realtime PcapPacket reading
 	 */
 	private static IdGenerator idGen = new IdGenerator();
+
+    // PRO-IDS B4
+    // Keep one mutable protocol-header set per parsing thread.
+    private static final ThreadLocal<Protocol> PROTOCOL_CACHE =
+            ThreadLocal.withInitial(Protocol::new);
+
 	public static BasicPacketInfo getBasicPacketInfo(PcapPacket packet,boolean readIP4, boolean readIP6) {
 		BasicPacketInfo packetInfo = null;
 		
 		
-		Protocol protocol = new Protocol();
+		Protocol protocol = PROTOCOL_CACHE.get();
 		
 		if(readIP4){					 
 			packetInfo = getIpv4Info(packet,protocol);
@@ -377,8 +383,8 @@ private BasicPacketInfo getIpv4Info(PcapPacket packet) {
 		try{
 			if(packet.hasHeader(protocol.getIpv6())){
 				packetInfo = new BasicPacketInfo(idGen);
-				packetInfo.setSrc(protocol.getIpv6().source());
-				packetInfo.setDst(protocol.getIpv6().destination());
+				packetInfo.setSrc(protocol.getIpv6().source().clone());
+				packetInfo.setDst(protocol.getIpv6().destination().clone());
 				packetInfo.setTimeStamp(packet.getCaptureHeader().timestampInMillis());			
 				
 				if(packet.hasHeader(protocol.getTcp())){
@@ -436,8 +442,8 @@ private BasicPacketInfo getIpv4Info(PcapPacket packet) {
         BasicPacketInfo packetInfo =
                 new BasicPacketInfo(idGen);
 
-        packetInfo.setSrc(protocol.getIpv4().source());
-        packetInfo.setDst(protocol.getIpv4().destination());
+        packetInfo.setSrc(protocol.getIpv4().source().clone());
+        packetInfo.setDst(protocol.getIpv4().destination().clone());
 
         packetInfo.setTimeStamp(
                 packet.getCaptureHeader().timestampInMicros()

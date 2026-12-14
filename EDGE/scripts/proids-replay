@@ -1,9 +1,63 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RATE="${1:-10}"
-PCAP="${2:-$HOME/captures/Friday_part001_clean.pcap}"
+
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+    echo "Usage: proids-replay <Mbps> <pcap_file> [packet_limit]"
+    echo
+    echo "Examples:"
+    echo "  proids-replay 10 example.pcap"
+    echo "  proids-replay 20 /data/example.pcapng"
+    echo "  proids-replay 50 example.pcap 10000"
+    exit 1
+fi
+
+RATE="$1"
+INPUT="$2"
 LIMIT="${3:-0}"
+
+# Portable PCAP path resolution
+resolve_pcap() {
+    local input="$1"
+    local candidate
+    local -a candidates=("$input")
+
+    if [[ "$input" != /* ]]; then
+        candidates+=(
+            "$HOME/captures/$input"
+            "/mnt/pcap_split/$input"
+        )
+    fi
+
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "$candidate" && -r "$candidate" ]]; then
+            case "${candidate,,}" in
+                *.pcap|*.pcapng)
+                    realpath -- "$candidate"
+                    return 0
+                    ;;
+                *)
+                    echo "ERROR: Expected a .pcap or .pcapng file." >&2
+                    return 1
+                    ;;
+            esac
+        fi
+    done
+
+    echo "ERROR: PCAP file not found or unreadable." >&2
+    echo "Input: $input" >&2
+    echo "Searched locations:" >&2
+
+    for candidate in "${candidates[@]}"; do
+        echo "  $candidate" >&2
+    done
+
+    echo "Provide a valid filename or absolute path." >&2
+    return 1
+}
+
+PCAP="$(resolve_pcap "$INPUT")"
+
 
 if ! [[ "$RATE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "ERROR: Invalid replay rate."
@@ -60,6 +114,29 @@ if [[ "$ANSWER" != "y" && "$ANSWER" != "Y" ]]; then
     exit 0
 fi
 
+# Maintain sudo authentication during replay
+sudo -v
+
+(
+    while sleep 60; do
+        sudo -n -v || {
+            echo "WARNING: sudo refresh failed." >&2
+            exit 1
+        }
+    done
+) &
+
+SUDO_KEEPALIVE_PID=$!
+
+cleanup_sudo_keepalive() {
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    wait "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+}
+
+trap cleanup_sudo_keepalive EXIT
+
+echo "[INFO] Sudo keepalive enabled."
+
 echo "Replay start: $(date -Is)"
 
 sudo ip netns exec gen tcpreplay \
@@ -67,8 +144,8 @@ sudo ip netns exec gen tcpreplay \
     "$PCAP"
 
 echo "Replay finished: $(date -Is)"
-echo "Waiting 5 seconds before capture shutdown..."
+echo "Waiting 150 seconds before capture shutdown..."
 
-sleep 5
+sleep 150
 
 proids-edge-off
