@@ -41,6 +41,13 @@ import numpy as np
 import pandas as pd
 
 
+
+# PRO-IDS B4.5.3A - Predictor timing.
+from M3.profiling import (
+    profile_start as _b453_profile_start,
+    profile_end as _b453_profile_end,
+)
+
 class RiskPredictor:
 
     # ============================================================
@@ -519,13 +526,20 @@ class RiskPredictor:
         features: Any
     ) -> dict[str, float]:
 
+        _b453_start_522 = _b453_profile_start()
         X = self.prepare_numpy_features(features)
+        _b453_profile_end("risk_prepare_ms", _b453_start_522)
         # Named schemas were checked at model load; sklearn validation remains enabled.
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message="X does not have valid feature names, but .* was fitted with feature names", category=UserWarning)
-            edge_raw = self.edge_model.predict(X)[0]
-            cloud_raw = self.cloud_model.predict(X)[0]
+            _b453_start_526 = _b453_profile_start()
+            edge_raw = getattr(self, "_b465_edge_adapter", self.edge_model).predict(X)[0]
+            _b453_profile_end("risk_edge_model_ms", _b453_start_526)
+            _b453_start_527 = _b453_profile_start()
+            cloud_raw = getattr(self, "_b465_cloud_adapter", self.cloud_model).predict(X)[0]
+            _b453_profile_end("risk_cloud_model_ms", _b453_start_527)
 
+        _b453_start_529 = _b453_profile_start()
         edge_cost, edge_normalized = self._to_cost(
             edge_raw,
             "edge"
@@ -535,6 +549,7 @@ class RiskPredictor:
             cloud_raw,
             "cloud"
         )
+        _b453_profile_end("risk_cost_conversion_ms", _b453_start_529)
 
         return {
 
@@ -550,3 +565,5 @@ class RiskPredictor:
 
             "risk_c_max": self.c_max,
         }
+
+# PRO-IDS B4.6.5B: optional inference adapters.

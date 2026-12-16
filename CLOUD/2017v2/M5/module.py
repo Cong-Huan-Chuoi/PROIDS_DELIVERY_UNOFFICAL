@@ -61,6 +61,69 @@ class M5RunResult:
 # Main M5 orchestrator
 # ---------------------------------------------------------------------------
 
+
+# PRO-IDS B4.3.1 - Configurable Python switch interval.
+def _proids_configure_switch_interval():
+    import os
+    import sys
+    import math
+    from threadpoolctl import threadpool_info
+
+    original_ms = sys.getswitchinterval() * 1000.0
+    raw_value = os.environ.get("PROIDS_SWITCH_INTERVAL_MS")
+    requested_ms = None
+
+    if raw_value is not None:
+        try:
+            requested_ms = float(raw_value)
+        except ValueError as exc:
+            raise ValueError(
+                "Invalid PROIDS_SWITCH_INTERVAL_MS"
+            ) from exc
+
+        if (
+            not math.isfinite(requested_ms)
+            or requested_ms not in (0.5, 1.0, 2.0, 5.0)
+        ):
+            raise ValueError(
+                "PROIDS_SWITCH_INTERVAL_MS must be "
+                "0.5, 1, 2 or 5 for this experiment"
+            )
+
+    pools = [
+        {
+            "user_api": pool.get("user_api"),
+            "internal_api": pool.get("internal_api"),
+            "num_threads": pool.get("num_threads"),
+            "prefix": pool.get("prefix"),
+            "version": pool.get("version"),
+        }
+        for pool in threadpool_info()
+    ]
+
+    if requested_ms is not None:
+        sys.setswitchinterval(requested_ms / 1000.0)
+
+    actual_ms = sys.getswitchinterval() * 1000.0
+
+    if requested_ms is not None and not math.isclose(
+        requested_ms, actual_ms, abs_tol=0.002
+    ):
+        sys.setswitchinterval(original_ms / 1000.0)
+        raise RuntimeError(
+            "Python switch interval verification failed"
+        )
+
+    return {
+        "switch_interval_version": "B4.3.1",
+        "gil_enabled": bool(sys._is_gil_enabled()),
+        "switch_interval_original_ms": original_ms,
+        "switch_interval_requested_ms": requested_ms,
+        "switch_interval_actual_ms": actual_ms,
+        "native_threadpools": pools,
+    }
+
+
 class M5Runner:
     def __init__(
         self,
@@ -447,6 +510,10 @@ class M5Runner:
             "status": "decision_pending",
             "deadline_met": False,
             "m2_state_at_decision": state,
+
+            # PRO-IDS B4.5.3B - Per-request predictor profiling.
+            "m3_timing": ctx.get("m3_timing"),
+            "m4_timing": ctx.get("m4_timing"),
             "m4_decision": decision.to_dict(),
         }
 
@@ -555,10 +622,17 @@ class M5Runner:
         while True:
             task = self.edge_queue.get()
             try:
+                dequeued = time.perf_counter()
                 if task is self.stop_workers:
                     return
                 assert isinstance(task, M5Task)
                 req = task.request
+
+                # B4.1: capture task pickup before deadline validation.
+                task.record["edge_get_mono"] = dequeued
+                task.record["edge_worker_name"] = (
+                    threading.current_thread().name
+                )
 
                 # Expired requests must not consume an Edge worker.
                 # M2 has already registered this request in the queue.
@@ -579,9 +653,12 @@ class M5Runner:
                     continue
                 start = time.perf_counter()
                 try:
+                    task.record["edge_start_mono"] = start
                     probability = self.edge_detector.predict_proba_one(req.x)
                     prediction = int(probability >= 0.5)
-                    service_ms = (time.perf_counter() - start) * 1000.0
+                    end = time.perf_counter()
+                    task.record["edge_end_mono"] = end
+                    service_ms = (end - start) * 1000.0
                     self.m2.on_complete("edge", service_ms, req.request_id)
                     self._finalize(
                         task,
@@ -908,7 +985,9 @@ class M5Runner:
             for req in self.m1.iter_requests(max_requests=max_requests, pace=pace):
                 self.m2.on_arrival(req.request_id)
                 try:
-                    self.ingress.put_nowait(req)
+                    # PRO-IDS B1: capture enqueue timestamp.
+                    enqueue_mono = time.perf_counter()
+                    self.ingress.put_nowait((req, enqueue_mono))
                 except queue.Full:
                     self.m2.on_drop(request_id=req.request_id)
                     self._register_record({
@@ -935,20 +1014,51 @@ class M5Runner:
     def _dispatcher(self) -> None:
         while not self.producer_done.is_set() or not self.ingress.empty():
             try:
-                req = self.ingress.get(timeout=0.05)
+                req, enqueue_mono = self.ingress.get(timeout=0.05)
             except queue.Empty:
                 continue
             try:
+                # PRO-IDS B4.5.1 - Dispatcher profiling.
+                b451_ready = False
                 decision_start = time.perf_counter()
+                b451_cpu0 = time.thread_time_ns()
+
+                b451_state_start = time.perf_counter()
                 state = self.m2.get_state()
+                b451_state_end = time.perf_counter()
+
+                b451_route_status = self.m2.route_status()
+                b451_route_end = time.perf_counter()
+
                 decision = self.m4.decide(
                     req,
                     system_state=state,
-                    route_status=self.m2.route_status(),
+                    route_status=b451_route_status,
                 )
                 decision_end = time.perf_counter()
                 record = self._make_record(req, decision, state, decision_start, decision_end)
+                b451_make_end = time.perf_counter()
+                # PRO-IDS B1: per-request ingress measurements.
+                record["ingress_enqueue_mono"] = enqueue_mono
+
+                record["producer_ms"] = (
+                    enqueue_mono - req.t0_mono
+                ) * 1000.0
+
+                record["ingress_wait_ms"] = (
+                    decision_start - enqueue_mono
+                ) * 1000.0
+
+                record["m3_skipped_expired"] = bool(
+                    (decision.decision_context or {}).get(
+                        "m3_skipped_expired", False
+                    )
+                )
+
+                b451_register_start = time.perf_counter()
                 self._register_record(record)
+                b451_register_end = time.perf_counter()
+                b451_ready = True
                 task = M5Task(
                     request=req,
                     record=record,
@@ -981,6 +1091,8 @@ class M5Runner:
                         self._record_drop(req, record, "dropped", "edge_queue_registration_failed")
                         continue
                     try:
+                        # B4.1: Edge queue insertion timestamp.
+                        record["edge_put_mono"] = time.perf_counter()
                         self.edge_queue.put_nowait(task)
                     except queue.Full:
                         self._record_drop(
@@ -1057,7 +1169,60 @@ class M5Runner:
                         "route": "none",
                     })
             finally:
-                self.ingress.task_done()
+                try:
+                    if b451_ready:
+                        b451_cpu1 = time.thread_time_ns()
+                        b451_end = time.perf_counter()
+
+                        b451_wall_ms = (
+                            b451_end - decision_start
+                        ) * 1000.0
+
+                        b451_cpu_ms = (
+                            b451_cpu1 - b451_cpu0
+                        ) / 1_000_000.0
+
+                        record.update({
+                            "m2_get_state_ms": (
+                                b451_state_end - b451_state_start
+                            ) * 1000.0,
+
+                            "m2_route_status_ms": (
+                                b451_route_end - b451_state_end
+                            ) * 1000.0,
+
+                            "m4_decide_ms": (
+                                decision_end - b451_route_end
+                            ) * 1000.0,
+
+                            "m5_make_record_ms": (
+                                b451_make_end - decision_end
+                            ) * 1000.0,
+
+                            "m5_record_metadata_ms": (
+                                b451_register_start - b451_make_end
+                            ) * 1000.0,
+
+                            "m5_register_ms": (
+                                b451_register_end - b451_register_start
+                            ) * 1000.0,
+
+                            "dispatcher_tail_ms": (
+                                b451_end - b451_register_end
+                            ) * 1000.0,
+
+                            "dispatcher_cycle_ms": b451_wall_ms,
+
+                            "dispatcher_cpu_ms": b451_cpu_ms,
+
+                            "dispatcher_wall_minus_cpu_ms": (
+                                b451_wall_ms - b451_cpu_ms
+                            ),
+
+                            "dispatcher_timing_valid": True,
+                        })
+                finally:
+                    self.ingress.task_done()
 
     # ------------------------------------------------------------------
     # Metrics and outputs
@@ -1609,7 +1774,89 @@ class M5Runner:
             if row.get("network_timing_valid") is True
         ]
 
+        # PRO-IDS B1/B2: experiment identification.
+        summary["logger_mode"] = "B3.3_BATCH"
+
+        if self.m4.logger is not None:
+            summary["logger_batch_size"] = (
+                self.m4.logger.batch_size
+            )
+            summary["logger_batch_count"] = (
+                self.m4.logger.batch_count
+            )
+            summary["logger_written_records"] = (
+                self.m4.logger.written_records
+            )
+        summary["logger_flush_mode"] = "batch_100"
+
+        summary["early_rejection_enabled"] = self.m4.skip_expired
+
+        summary["experiment_mode"] = (
+            "B2" if self.m4.skip_expired else "B1"
+        )
+
+        summary["m3_skipped_expired"] = sum(
+            bool(row.get("m3_skipped_expired"))
+            for row in decided_rows
+        )
+
+        rejected_rows = [
+            row for row in decided_rows
+            if row.get("status") == "rejected"
+        ]
+
+        summary["edge_timing_enabled"] = True
+        summary["edge_timing_version"] = "B4.1"
+
+        # PRO-IDS B4.3.1 - Record effective runtime settings.
+        summary.update(
+            getattr(self, "_proids_switch_settings", {})
+        )
+
+
         latency = {
+            "edge_dispatch_overhead_ms": interval_stats(
+                decided_rows,
+                "dispatch_mono",
+                "edge_put_mono"
+            ),
+
+            "edge_queue_wait_ms": interval_stats(
+                decided_rows,
+                "edge_put_mono",
+                "edge_get_mono"
+            ),
+
+            "edge_worker_preparation_ms": interval_stats(
+                decided_rows,
+                "edge_get_mono",
+                "edge_start_mono"
+            ),
+
+            "edge_inference_ms": interval_stats(
+                decided_rows,
+                "edge_start_mono",
+                "edge_end_mono"
+            ),
+
+            "edge_completion_overhead_ms": interval_stats(
+                decided_rows,
+                "edge_end_mono",
+                "result_mono"
+            ),
+
+            "producer_ms": field_stats(
+                decided_rows, "producer_ms"
+            ),
+
+            "ingress_wait_ms": field_stats(
+                decided_rows, "ingress_wait_ms"
+            ),
+
+            "rejected_ingress_wait_ms": field_stats(
+                rejected_rows, "ingress_wait_ms"
+            ),
+
             "pre_decision_ms": interval_stats(
                 decided_rows,
                 "t0_mono",
@@ -1729,6 +1976,200 @@ class M5Runner:
             }
 
         summary["route_statistics"] = route_statistics
+
+        # PRO-IDS B4.5.3B - M3/M4 profiling summary.
+        b453_m3_fields = (
+            "risk_prepare_ms",
+            "risk_edge_model_ms",
+            "risk_cloud_model_ms",
+            "risk_cost_conversion_ms",
+            "latency_edge_prepare_ms",
+            "latency_edge_model_ms",
+            "latency_cloud_prepare_ms",
+            "latency_cloud_model_ms",
+            "latency_edge_total_ms",
+            "latency_cloud_total_ms",
+            "m3_total_ms",
+            "m4_normalization_ms",
+            "m3_models_ms",
+            "m3_features_ms",
+            "m3_other_ms",
+            "risk_models_ms",
+            "latency_models_ms",
+        )
+
+        b453_m4_fields = (
+            "m4_state_access_ms",
+            "m4_observation_ms",
+            "m4_admission_ms",
+            "m4_prediction_stage_ms",
+            "m4_predict_call_ms",
+            "m4_route_recheck_ms",
+            "m4_policy_ms",
+            "m4_context_ms",
+            "m4_pre_create_ms",
+        )
+
+        b453_paths = {
+            "executed": 0,
+            "skipped_expired": 0,
+            "provided": 0,
+            "missing": 0,
+        }
+
+        b453_m3_valid = []
+        b453_m3_incomplete = 0
+        b453_m3_unexpected = 0
+        b453_m3_negative = 0
+        b453_m4_valid = []
+
+        for b453_row in decided_rows:
+            b453_t4 = b453_row.get("m4_timing")
+            b453_t3 = b453_row.get("m3_timing")
+
+            if isinstance(b453_t4, dict):
+                b453_m4_valid.append(b453_t4)
+
+                b453_path = b453_t4.get(
+                    "m4_prediction_path", "missing"
+                )
+            else:
+                b453_path = "missing"
+
+            if b453_path not in b453_paths:
+                b453_path = "missing"
+
+            b453_paths[b453_path] += 1
+
+            if b453_path == "executed":
+                if (
+                    isinstance(b453_t3, dict)
+                    and b453_t3.get("timing_complete") is True
+                    and all(
+                        b453_t3.get(key) is not None
+                        for key in b453_m3_fields
+                    )
+                ):
+                    b453_m3_valid.append(b453_t3)
+
+                    if b453_t3["m3_other_ms"] < -0.000001:
+                        b453_m3_negative += 1
+                else:
+                    b453_m3_incomplete += 1
+
+            elif b453_t3 is not None:
+                b453_m3_unexpected += 1
+
+        summary["predictor_timing_version"] = "B4.5.3B"
+
+        summary["predictor_timing_paths"] = b453_paths
+
+        summary["predictor_timing_validation"] = {
+            "decided_rows": len(decided_rows),
+            "m4_timing_samples": len(b453_m4_valid),
+            "m4_missing": (
+                len(decided_rows) - len(b453_m4_valid)
+            ),
+            "m3_complete": len(b453_m3_valid),
+            "m3_incomplete": b453_m3_incomplete,
+            "m3_unexpected": b453_m3_unexpected,
+            "negative_m3_other": b453_m3_negative,
+        }
+
+        summary["predictor_timing_statistics"] = {
+            field: field_stats(b453_m3_valid, field)
+            for field in b453_m3_fields
+        }
+
+        summary["controller_timing_statistics"] = {
+            field: field_stats(b453_m4_valid, field)
+            for field in b453_m4_fields
+        }
+
+        summary["controller_timing_by_path"] = {
+            path: {
+                field: field_stats(
+                    [
+                        item for item in b453_m4_valid
+                        if item.get("m4_prediction_path") == path
+                    ],
+                    field,
+                )
+                for field in b453_m4_fields
+            }
+            for path in (
+                "executed",
+                "skipped_expired",
+                "provided",
+            )
+        }
+
+
+
+        # PRO-IDS B4.5.1 - Dispatcher timing statistics.
+        b451_fields = (
+            "m2_get_state_ms",
+            "m2_route_status_ms",
+            "m4_decide_ms",
+            "m5_make_record_ms",
+            "m5_record_metadata_ms",
+            "m5_register_ms",
+            "dispatcher_tail_ms",
+            "dispatcher_cycle_ms",
+            "dispatcher_cpu_ms",
+            "dispatcher_wall_minus_cpu_ms",
+        )
+
+        b451_rows = [
+            row for row in decided_rows
+            if row.get("dispatcher_timing_valid") is True
+        ]
+
+        b451_groups = {
+            "all": b451_rows,
+
+            "m3_skipped": [
+                row for row in b451_rows
+                if row.get("m3_skipped_expired") is True
+            ],
+
+            "m3_not_skipped": [
+                row for row in b451_rows
+                if row.get("m3_skipped_expired") is False
+            ],
+
+            "rejected": [
+                row for row in b451_rows
+                if row.get("status") == "rejected"
+            ],
+
+            "on_time": [
+                row for row in b451_rows
+                if row.get("status") == "on_time"
+            ],
+
+            "dropped": [
+                row for row in b451_rows
+                if row.get("status") == "dropped"
+            ],
+        }
+
+        summary["dispatcher_timing_version"] = "B4.5.1"
+        summary["dispatcher_timing_enabled"] = True
+        summary["dispatcher_timing_samples"] = len(b451_rows)
+
+        summary["dispatcher_timing_missing"] = (
+            len(decided_rows) - len(b451_rows)
+        )
+
+        summary["dispatcher_timing_statistics"] = {
+            group_name: {
+                field: field_stats(group, field)
+                for field in b451_fields
+            }
+            for group_name, group in b451_groups.items()
+        }
+
 
         # --------------------------------------------------
         # Network statistics
@@ -1853,7 +2294,303 @@ class M5Runner:
             stream.write("\n")
 
     def run(self, *, max_requests: int | None = None, pace: bool | None = None) -> M5RunResult:
+        import sys
+
+        original_interval = sys.getswitchinterval()
+
+        try:
+            self._proids_switch_settings = (
+                _proids_configure_switch_interval()
+            )
+
+            settings = self._proids_switch_settings
+
+            print(
+                "[M5] Switch instrumentation: B4.3.1",
+                flush=True,
+            )
+
+            print(
+                "[M5] GIL enabled:",
+                settings["gil_enabled"],
+                flush=True,
+            )
+
+            print(
+                "[M5] Original switch interval:",
+                settings["switch_interval_original_ms"],
+                "ms",
+                flush=True,
+            )
+
+            print(
+                "[M5] Requested switch interval:",
+                settings["switch_interval_requested_ms"],
+                "ms",
+                flush=True,
+            )
+
+            print(
+                "[M5] Actual switch interval:",
+                settings["switch_interval_actual_ms"],
+                "ms",
+                flush=True,
+            )
+
+            for pool in settings["native_threadpools"]:
+                print(
+                    "[M5] Native pool:",
+                    pool["internal_api"],
+                    "threads=",
+                    pool["num_threads"],
+                    flush=True,
+                )
+
+            return self._run_with_switch_settings(
+                max_requests=max_requests,
+                pace=pace,
+            )
+
+        finally:
+            sys.setswitchinterval(original_interval)
+
+
+    @staticmethod
+    def _b465c_inference_summary(before, after):
+        """Build workload-only inference counters and mode metadata."""
+
+        from copy import deepcopy
+
+        counter_fields = (
+            "fast_calls",
+            "original_calls",
+            "fallback_count",
+            "startup_fallbacks",
+            "runtime_fallbacks",
+            "invalid_inputs",
+        )
+
+        before = deepcopy(before)
+        after = deepcopy(after)
+
+        issues = []
+
+        before_models = before.get("models", {})
+        after_models = after.get("models", {})
+
+        if set(before_models) != set(after_models):
+            issues.append("model_registry_changed")
+
+        if (
+            before.get("requested_mode")
+            != after.get("requested_mode")
+        ):
+            issues.append("requested_mode_changed")
+
+        workload = {}
+
+        for key in counter_fields:
+
+            delta = (
+                int(after.get(key, 0))
+                - int(before.get(key, 0))
+            )
+
+            workload[key] = delta
+
+            if delta < 0:
+                issues.append(f"negative_counter:{key}")
+
+        model_deltas = {}
+
+        for name, current in after_models.items():
+
+            previous = before_models.get(name, {})
+
+            model_delta = {}
+
+            for key in counter_fields:
+
+                delta = (
+                    int(current.get(key, 0))
+                    - int(previous.get(key, 0))
+                )
+
+                model_delta[key] = delta
+
+                if delta < 0:
+                    issues.append(
+                        f"negative_model_counter:{name}:{key}"
+                    )
+
+            model_delta["effective_mode"] = (
+                current.get("effective_mode")
+            )
+
+            model_delta["startup_validated"] = bool(
+                current.get("startup_validated", False)
+            )
+
+            model_delta["fallback_reason"] = (
+                current.get("fallback_reason")
+            )
+
+            model_delta["total_calls"] = (
+                model_delta["fast_calls"]
+                + model_delta["original_calls"]
+            )
+
+            model_deltas[name] = model_delta
+
+        for key in counter_fields:
+
+            model_sum = sum(
+                item[key]
+                for item in model_deltas.values()
+            )
+
+            if model_sum != workload[key]:
+                issues.append(
+                    f"aggregate_counter_mismatch:{key}"
+                )
+
+        workload["total_calls"] = (
+            workload["fast_calls"]
+            + workload["original_calls"]
+        )
+
+        workload["models"] = model_deltas
+
+        requested = after.get("requested_mode")
+        effective = after.get("effective_mode")
+
+        model_count = len(after_models)
+
+        fast_count = int(
+            after.get("fast_model_count", 0)
+        )
+
+        original_count = int(
+            after.get("original_model_count", 0)
+        )
+
+        if fast_count + original_count != model_count:
+            issues.append("effective_model_count_mismatch")
+
+        if not model_count:
+            issues.append("empty_model_registry")
+
+        if requested == "original":
+
+            if (
+                workload["fast_calls"] != 0
+                or fast_count != 0
+            ):
+                issues.append(
+                    "unexpected_fast_in_original"
+                )
+
+        if requested == "strict_fast":
+
+            if effective != "fast":
+                issues.append(
+                    "strict_fast_not_fully_enabled"
+                )
+
+            if workload["original_calls"] != 0:
+                issues.append(
+                    "strict_fast_original_calls"
+                )
+
+            if int(after.get("fallback_count", 0)) != 0:
+                issues.append(
+                    "strict_fast_fallback_detected"
+                )
+
+            if not all(
+                item.get("startup_validated", False)
+                for item in after_models.values()
+            ):
+                issues.append(
+                    "strict_fast_startup_not_validated"
+                )
+
+        if requested not in (
+            "original",
+            "fast",
+            "strict_fast",
+        ):
+            issues.append("unknown_requested_mode")
+
+        workload_calls = [
+            item["total_calls"]
+            for item in model_deltas.values()
+        ]
+
+        balanced_calls = bool(
+            workload_calls
+            and len(set(workload_calls)) == 1
+        )
+
+        if workload["total_calls"] > 0:
+
+            fast_ratio = (
+                workload["fast_calls"]
+                / workload["total_calls"]
+            )
+
+        else:
+
+            fast_ratio = None
+
+        return {
+            "integration_version": "B4.6.5C",
+            "manager_version": after.get(
+                "integration_version"
+            ),
+            "adapter_version": after.get(
+                "adapter_version"
+            ),
+            "requested_mode": requested,
+            "effective_mode": effective,
+            "model_count": model_count,
+            "fast_model_count": fast_count,
+            "original_model_count": original_count,
+            "fallback_count": int(
+                after.get("fallback_count", 0)
+            ),
+            "startup_fallbacks": int(
+                after.get("startup_fallbacks", 0)
+            ),
+            "runtime_fallbacks": int(
+                after.get("runtime_fallbacks", 0)
+            ),
+            "workload_fast_ratio": fast_ratio,
+            "balanced_model_calls": balanced_calls,
+            "workload": workload,
+            "before_workload": before,
+            "after_workload": after,
+            "counter_validation_passed": not issues,
+            "validation_issues": issues,
+        }
+
+    def _run_with_switch_settings(self, *, max_requests: int | None = None, pace: bool | None = None) -> M5RunResult:
         self.run_start_mono = time.perf_counter()
+        # PRO-IDS B1/B2: show effective runtime configuration.
+        experiment_mode = "B2" if self.m4.skip_expired else "B1"
+
+        print(f"[M5] Experiment mode: {experiment_mode}", flush=True)
+        print("[M5] Ingress timing: ON", flush=True)
+        print("[M5] Logger mode: B3.3 BATCH", flush=True)
+        print("[M5] Edge timing: B4.1 ENABLED", flush=True)
+        print("[M5] Dispatcher timing: B4.5.1 ENABLED", flush=True)
+        print("[M5] Predictor timing: B4.5.3B ENABLED", flush=True)
+        print("[M5] Logger flush: BATCH 100", flush=True)
+        print(
+            f"[M5] Early rejection: {self.m4.skip_expired}",
+            flush=True
+        )
+
         self.m2.start()
         try:
             self.warmup()
@@ -1883,6 +2620,40 @@ class M5Runner:
         )
         dispatcher = threading.Thread(target=self._dispatcher, name="M5-M4-Dispatcher", daemon=True)
         # Measure workload separately from startup.
+        # PRO-IDS B4.6.5C: snapshot after startup and warm-up.
+        _b465c_before = self.m3.inference_summary()
+
+        print(
+            "[M5] M3 inference integration: B4.6.5C",
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 requested mode:",
+            _b465c_before["requested_mode"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 effective mode:",
+            _b465c_before["effective_mode"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 fast models:",
+            _b465c_before["fast_model_count"],
+            "/",
+            _b465c_before["model_count"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 startup fallbacks:",
+            _b465c_before["startup_fallbacks"],
+            flush=True,
+        )
+
         workload_start_mono = time.perf_counter()
 
         producer.start(); dispatcher.start()
@@ -1894,6 +2665,18 @@ class M5Runner:
         producer.join()
         dispatcher.join()
         self.ingress.join()
+
+        # PRO-IDS B3.2: all M4 decisions have been recorded.
+        if self.m4.logger is not None:
+            try:
+                self.m4.logger.close()
+                print("[M5] M4 logger closed: PASS", flush=True)
+            except Exception as exc:
+                with self.records_lock:
+                    self.thread_errors.append(
+                        f"M4 logger close failed: {exc!r}"
+                    )
+                print(f"[M5] Logger close failed: {exc!r}", flush=True)
 
         # Ensure Cloud uplinks have been delivered before waiting on Cloud queue.
         self.edge_queue.join()
@@ -1993,6 +2776,48 @@ class M5Runner:
             ),
         }
         summary["output_dir"] = str(self.output_dir)
+        # PRO-IDS B4.6.5C: workload-only inference accounting.
+        _b465c_after = self.m3.inference_summary()
+
+        summary["m3_inference"] = self._b465c_inference_summary(
+            _b465c_before,
+            _b465c_after,
+        )
+
+        _b465c_info = summary["m3_inference"]
+
+        print(
+            "[M5] M3 workload fast calls:",
+            _b465c_info["workload"]["fast_calls"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 workload original calls:",
+            _b465c_info["workload"]["original_calls"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 fallback count:",
+            _b465c_info["fallback_count"],
+            flush=True,
+        )
+
+        print(
+            "[M5] M3 counter validation:",
+            _b465c_info["counter_validation_passed"],
+            flush=True,
+        )
+
+        if _b465c_info["validation_issues"]:
+
+            print(
+                "[M5] M3 validation issues:",
+                _b465c_info["validation_issues"],
+                flush=True,
+            )
+
         self._write_outputs(rows, summary)
         return M5RunResult(self.run_id, self.output_dir, summary, rows)
 

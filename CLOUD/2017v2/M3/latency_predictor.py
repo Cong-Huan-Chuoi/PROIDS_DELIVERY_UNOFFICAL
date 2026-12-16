@@ -82,6 +82,13 @@ import numpy as np
 import pandas as pd
 
 
+
+# PRO-IDS B4.5.3A - Predictor timing.
+from M3.profiling import (
+    profile_start as _b453_profile_start,
+    profile_end as _b453_profile_end,
+)
+
 class LatencyPredictor:
 
     TARGET_NAME = "latency_dispatch_ms"
@@ -1141,10 +1148,14 @@ class LatencyPredictor:
                 f"Invalid route: {route}"
             )
 
+        _b453_start_1144 = _b453_profile_start()
         X = self.prepare_numpy_features(route, flow_features, system_state, request_size_bytes)
+        _b453_profile_end(f"latency_{route}_prepare_ms", _b453_start_1144)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message="X does not have valid feature names, but .* was fitted with feature names", category=UserWarning)
-            raw = float(self.models[route].predict(X)[0])
+            _b453_start_1147 = _b453_profile_start()
+            raw = float(getattr(self, "_b465_adapters", self.models)[route].predict(X)[0])
+            _b453_profile_end(f"latency_{route}_model_ms", _b453_start_1147)
 
         if not np.isfinite(raw):
             raise ValueError(
@@ -1213,19 +1224,23 @@ class LatencyPredictor:
         request_size_bytes: float | None = None
     ) -> dict[str, dict[str, Any]]:
 
+        _b453_start_1216 = _b453_profile_start()
         edge = self.predict_route(
             "edge",
             flow_features,
             system_state,
             request_size_bytes
         )
+        _b453_profile_end("latency_edge_total_ms", _b453_start_1216)
 
+        _b453_start_1223 = _b453_profile_start()
         cloud = self.predict_route(
             "cloud",
             flow_features,
             system_state,
             request_size_bytes
         )
+        _b453_profile_end("latency_cloud_total_ms", _b453_start_1223)
 
         return {
             "latency_edge": edge,
@@ -1532,3 +1547,5 @@ class LatencyPredictor:
             "target_name": self.TARGET_NAME,
             "actual_latency_ms": y,
         }
+
+# PRO-IDS B4.6.5B: optional route adapters.

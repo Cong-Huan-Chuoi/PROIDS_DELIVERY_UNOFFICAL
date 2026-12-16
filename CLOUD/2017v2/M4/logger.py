@@ -33,6 +33,17 @@ class M4Logger:
 
         self.lock = threading.Lock()
 
+        # PRO-IDS B3.2: persistent append-only log stream.
+        self._stream = None
+        self._closed = False
+
+        # PRO-IDS B3.3: synchronous batch logging.
+        self.batch_size = 100
+        self._pending = []
+        self.batch_count = 0
+        self.written_records = 0
+        self._failed = False
+
     def log(
         self,
         record: Any
@@ -62,11 +73,71 @@ class M4Logger:
 
         with self.lock:
 
-            with self.log_path.open(
-                "a",
-                encoding="utf-8"
-            ) as file:
-
-                file.write(
-                    line + "\n"
+            if self._closed or self._failed:
+                raise RuntimeError(
+                    "M4Logger is closed or failed"
                 )
+
+            self._pending.append(line + "\n")
+
+            if len(self._pending) >= self.batch_size:
+                self._flush_batch_locked()
+
+    def _flush_batch_locked(self) -> None:
+        """Write the pending batch while holding the logger lock."""
+
+        if not self._pending:
+            return
+
+        try:
+
+            if self._stream is None:
+                self._stream = self.log_path.open(
+                    "a",
+                    encoding="utf-8"
+                )
+
+            payload = "".join(self._pending)
+
+            written = self._stream.write(payload)
+
+            if written != len(payload):
+                raise OSError("Incomplete M4 log write")
+
+            self._stream.flush()
+
+        except Exception:
+
+            # Avoid retrying an uncertain partial write.
+            self._failed = True
+            raise
+
+        self.written_records += len(self._pending)
+        self.batch_count += 1
+
+        self._pending.clear()
+
+    def close(self) -> None:
+        """Flush the final partial batch and close the stream."""
+
+        with self.lock:
+
+            if self._closed:
+                return
+
+            try:
+
+                if self._failed:
+                    raise RuntimeError(
+                        "M4Logger previously failed"
+                    )
+
+                self._flush_batch_locked()
+
+            finally:
+
+                self._closed = True
+
+                if self._stream is not None:
+                    self._stream.close()
+                    self._stream = None
