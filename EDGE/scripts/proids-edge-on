@@ -3,6 +3,31 @@ set -euo pipefail
 
 source "$HOME/proids/.venv-ad1-py313/bin/activate"
 
+# PROIDS B4.8 DEFAULT F4 BEGIN
+
+export PROIDS_M3_INFERENCE_MODE="${PROIDS_M3_INFERENCE_MODE:-strict_fast}"
+export PROIDS_SKIP_EXPIRED="${PROIDS_SKIP_EXPIRED:-1}"
+export PROIDS_SWITCH_INTERVAL_MS="${PROIDS_SWITCH_INTERVAL_MS:-5}"
+
+export OPENBLAS_NUM_THREADS=4
+export OMP_NUM_THREADS=4
+export MKL_NUM_THREADS=4
+export NUMEXPR_NUM_THREADS=4
+export BLIS_NUM_THREADS=4
+export VECLIB_MAXIMUM_THREADS=4
+
+echo "============================================================"
+echo "PRO-IDS | B4.8 | EDGE PERFORMANCE CONFIGURATION"
+echo "============================================================"
+echo "M3 inference mode : $PROIDS_M3_INFERENCE_MODE"
+echo "Early rejection   : $PROIDS_SKIP_EXPIRED"
+echo "GIL interval      : $PROIDS_SWITCH_INTERVAL_MS ms"
+echo "Native threads    : $OPENBLAS_NUM_THREADS"
+echo "============================================================"
+
+# PROIDS B4.8 DEFAULT F4 END
+
+
 ROOT="$HOME/proids/2017v2"
 CFM="$HOME/proids/tools/CICFlowMeter"
 JNET_DIR="$CFM/jnetpcap/linux/jnetpcap-1.4.r1425"

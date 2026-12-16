@@ -111,7 +111,150 @@ class PredictorManager:
                 "M3 must enable at least one predictor."
             )
 
+
+        # PRO-IDS B4.6.5B: inference mode and adapters.
+        from .fast_inference import (
+            FastInferenceAdapter,
+            get_inference_mode,
+        )
+
+        self.inference_mode = get_inference_mode()
+        self.inference_adapters = {}
+
+        if self.risk_predictor is not None:
+
+            for route in ("edge", "cloud"):
+
+                name = f"risk_{route}"
+
+                model = getattr(
+                    self.risk_predictor,
+                    f"{route}_model",
+                )
+
+                adapter = FastInferenceAdapter(
+                    name=name,
+                    model=model,
+                    mode=self.inference_mode,
+                )
+
+                self.inference_adapters[name] = adapter
+
+                setattr(
+                    self.risk_predictor,
+                    f"_b465_{route}_adapter",
+                    adapter,
+                )
+
+        if self.latency_predictor is not None:
+
+            route_adapters = {}
+
+            for route in ("edge", "cloud"):
+
+                name = f"latency_{route}"
+
+                model = self.latency_predictor.models[route]
+
+                adapter = FastInferenceAdapter(
+                    name=name,
+                    model=model,
+                    mode=self.inference_mode,
+                )
+
+                self.inference_adapters[name] = adapter
+                route_adapters[route] = adapter
+
+            self.latency_predictor._b465_adapters = (
+                route_adapters
+            )
+
+        print(
+            "[M3] Requested inference mode:",
+            self.inference_mode,
+        )
+
+        for name, adapter in self.inference_adapters.items():
+
+            print(
+                f"[M3] {name}: "
+                f"effective={adapter.effective_mode}, "
+                f"startup_validated={adapter.startup_validated}"
+            )
+
+            if adapter.fallback_count:
+
+                print(
+                    f"[M3] WARNING: {name} fallback: "
+                    f"{adapter.fallback_reason}",
+                    flush=True,
+                )
+
         print("[M3] PredictorManager initialized")
+
+    def inference_summary(self):
+        """Return JSON-compatible inference mode and counters."""
+
+        from .fast_inference import ADAPTER_VERSION
+
+        items = {
+            name: adapter.summary()
+            for name, adapter
+            in self.inference_adapters.items()
+        }
+
+        effective_modes = {
+            item["effective_mode"]
+            for item in items.values()
+        }
+
+        if len(effective_modes) == 1:
+            effective = next(iter(effective_modes))
+        elif effective_modes:
+            effective = "mixed"
+        else:
+            effective = "disabled"
+
+        return {
+            "integration_version": "B4.6.5B",
+            "adapter_version": ADAPTER_VERSION,
+            "requested_mode": self.inference_mode,
+            "effective_mode": effective,
+            "model_count": len(items),
+            "fast_model_count": sum(
+                item["effective_mode"] == "fast"
+                for item in items.values()
+            ),
+            "original_model_count": sum(
+                item["effective_mode"] == "original"
+                for item in items.values()
+            ),
+            "fast_calls": sum(
+                item["fast_calls"]
+                for item in items.values()
+            ),
+            "original_calls": sum(
+                item["original_calls"]
+                for item in items.values()
+            ),
+            "fallback_count": sum(
+                item["fallback_count"]
+                for item in items.values()
+            ),
+            "startup_fallbacks": sum(
+                item["startup_fallbacks"]
+                for item in items.values()
+            ),
+            "runtime_fallbacks": sum(
+                item["runtime_fallbacks"]
+                for item in items.values()
+            ),
+            "invalid_inputs": sum(
+                item["invalid_inputs"]
+                for item in items.values()
+            ),
+            "models": items,
+        }
 
     # ============================================================
     # LOAD FROM YAML

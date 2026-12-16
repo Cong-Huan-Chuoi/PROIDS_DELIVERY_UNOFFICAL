@@ -37,6 +37,7 @@ from typing import Any
 
 from M1.request import FlowRequest
 
+import os
 import math
 import time
 
@@ -57,6 +58,15 @@ from .logger import (
     M4Logger,
 )
 
+
+
+# PRO-IDS B4.5.3B - M3 profiling integration.
+from M3.profiling import (
+    begin_profile as _b453_begin,
+    end_profile as _b453_end,
+    profile_start as _b453_start,
+    profile_end as _b453_finish,
+)
 
 class M4Controller:
 
@@ -94,6 +104,9 @@ class M4Controller:
         # ----------------------------------------------------
         # M3
         # ----------------------------------------------------
+
+        # PRO-IDS B2: optional deadline check before M3.
+        self.skip_expired = os.getenv("PROIDS_SKIP_EXPIRED") == "1"
 
         self.predictor_manager = predictor_manager
 
@@ -309,6 +322,8 @@ class M4Controller:
             else observation.flow_features
         )
 
+        b453_manager_start = _b453_start()
+
         raw_result = self.predictor_manager.predict(
 
             flow_features=predictor_input,
@@ -318,9 +333,23 @@ class M4Controller:
             request_size_bytes=observation.request_size_bytes
         )
 
-        return self._normalize_predictions(
+        _b453_finish(
+            "m3_total_ms",
+            b453_manager_start,
+        )
+
+        b453_normalization_start = _b453_start()
+
+        b453_normalized = self._normalize_predictions(
             raw_result
         )
+
+        _b453_finish(
+            "m4_normalization_ms",
+            b453_normalization_start,
+        )
+
+        return b453_normalized
 
     # ========================================================
     # RISK NORMALIZATION
@@ -922,9 +951,23 @@ class M4Controller:
 
         if self.logger is not None:
 
+            # PRO-IDS B3.1: measure synchronous M4 logging.
+            logger_start_mono = time.perf_counter()
+
             self.logger.log(
                 decision
             )
+
+            logger_end_mono = time.perf_counter()
+
+            # Stored in the M5 request record after logging.
+            decision.decision_context.update({
+                "logger_start_mono": logger_start_mono,
+                "logger_end_mono": logger_end_mono,
+                "logger_elapsed_ms": (
+                    logger_end_mono - logger_start_mono
+                ) * 1000.0,
+            })
 
         return decision
 
@@ -1006,6 +1049,8 @@ class M4Controller:
             # STEP 2 - GET M2 STATE
             # ------------------------------------------------
 
+            # PRO-IDS B4.5.2 - M4 timing.
+            b452_start = time.perf_counter()
             state = self._get_system_state(
                 system_state
             )
@@ -1018,6 +1063,8 @@ class M4Controller:
             # STEP 3 - BUILD OBSERVATION
             # ------------------------------------------------
 
+            b452_state_end = time.perf_counter()
+
             observation = self.state_builder.build(
 
                 request=request,
@@ -1026,6 +1073,8 @@ class M4Controller:
 
                 route_status=status
             )
+
+            b452_observation_end = time.perf_counter()
 
             request_id = observation.request_id
 
@@ -1112,9 +1161,52 @@ class M4Controller:
             # STEP 6 - M3 PREDICTION
             # ------------------------------------------------
 
-            if predictions is None:
+            # PRO-IDS B2: avoid M3 work for expired requests.
+            # Policy V2 still performs its own deadline validation.
+            skip_m3 = (
+                self.skip_expired
+                and predictions is None
+                and isinstance(request, FlowRequest)
+                and observation.t0_mono is not None
+                and observation.deadline_at_mono is not None
+                and time.perf_counter() >= observation.deadline_at_mono
+            )
 
-                normalized_predictions = self._predict(observation=observation, request=request)
+            b452_admission_end = time.perf_counter()
+            b452_predict_call_ms = None
+            b453_profile_data = None
+            b452_prediction_path = (
+                "skipped_expired"
+                if skip_m3
+                else (
+                    "executed"
+                    if predictions is None
+                    else "provided"
+                )
+            )
+
+            if skip_m3:
+                normalized_predictions = {}
+
+            elif predictions is None:
+
+                b453_token, b453_profile_data = _b453_begin()
+
+                try:
+                    b452_predict_start = time.perf_counter()
+
+                    normalized_predictions = self._predict(
+                        observation=observation,
+                        request=request,
+                    )
+
+                    b452_predict_end = time.perf_counter()
+
+                finally:
+                    _b453_end(b453_token)
+                b452_predict_call_ms = (
+                    b452_predict_end - b452_predict_start
+                ) * 1000.0
 
             else:
 
@@ -1125,6 +1217,8 @@ class M4Controller:
                 )
 
             # ------------------------------------------------
+            b452_prediction_end = time.perf_counter()
+
             # STEP 7 - FINAL M2 ROUTE RECHECK
             # ------------------------------------------------
 
@@ -1158,6 +1252,8 @@ class M4Controller:
             # Policy samples perf_counter() after M3 has returned.
             # Thus M3 prediction time is included in elapsed time e_i.
 
+            b452_policy_start = time.perf_counter()
+
             policy_result = self.policy.decide(
 
                 observation=observation,
@@ -1166,6 +1262,8 @@ class M4Controller:
             )
 
             # ------------------------------------------------
+            b452_policy_end = time.perf_counter()
+
             # STEP 9 - DECISION DEADLINE
             # ------------------------------------------------
 
@@ -1219,11 +1317,127 @@ class M4Controller:
                 ),
 
                 "predictions": normalized_predictions,
+                "m3_skipped_expired": skip_m3,
 
                 "risk_value_unit_config": (
                     self.risk_value_unit
                 ),
             }
+
+            b452_context_end = time.perf_counter()
+
+            # PRO-IDS B4.5.3B - Aggregate predictor timing.
+            if b453_profile_data is not None:
+                b453_data = b453_profile_data
+
+                b453_models = (
+                    "risk_edge_model_ms",
+                    "risk_cloud_model_ms",
+                    "latency_edge_model_ms",
+                    "latency_cloud_model_ms",
+                )
+
+                b453_features = (
+                    "risk_prepare_ms",
+                    "latency_edge_prepare_ms",
+                    "latency_cloud_prepare_ms",
+                )
+
+                b453_required = (
+                    b453_models
+                    + b453_features
+                    + (
+                        "m3_total_ms",
+                        "m4_normalization_ms",
+                        "risk_cost_conversion_ms",
+                        "latency_edge_total_ms",
+                        "latency_cloud_total_ms",
+                    )
+                )
+
+                b453_missing = [
+                    key for key in b453_required
+                    if key not in b453_data
+                ]
+
+                b453_data["profiling_version"] = "B4.5.3B"
+                b453_data["missing_fields"] = b453_missing
+                b453_data["timing_complete"] = not b453_missing
+
+                if not b453_missing:
+                    b453_data["m3_models_ms"] = sum(
+                        b453_data[key]
+                        for key in b453_models
+                    )
+
+                    b453_data["m3_features_ms"] = sum(
+                        b453_data[key]
+                        for key in b453_features
+                    )
+
+                    b453_data["m3_other_ms"] = (
+                        b453_data["m3_total_ms"]
+                        - b453_data["m3_models_ms"]
+                        - b453_data["m3_features_ms"]
+                    )
+
+                    b453_data["risk_models_ms"] = (
+                        b453_data["risk_edge_model_ms"]
+                        + b453_data["risk_cloud_model_ms"]
+                    )
+
+                    b453_data["latency_models_ms"] = (
+                        b453_data["latency_edge_model_ms"]
+                        + b453_data["latency_cloud_model_ms"]
+                    )
+
+            decision_context["m3_timing"] = (
+                b453_profile_data
+            )
+
+            decision_context["m4_timing"] = {
+                "m4_timing_version": "B4.5.2",
+
+                "m4_prediction_path": b452_prediction_path,
+
+                "m4_state_access_ms": (
+                    b452_state_end - b452_start
+                ) * 1000.0,
+
+                "m4_observation_ms": (
+                    b452_observation_end - b452_state_end
+                ) * 1000.0,
+
+                "m4_admission_ms": (
+                    b452_admission_end - b452_observation_end
+                ) * 1000.0,
+
+                "m4_prediction_stage_ms": (
+                    b452_prediction_end - b452_admission_end
+                ) * 1000.0,
+
+                "m4_predict_call_ms": b452_predict_call_ms,
+
+                "m4_route_recheck_ms": (
+                    b452_policy_start - b452_prediction_end
+                ) * 1000.0,
+
+                "m4_policy_ms": (
+                    b452_policy_end - b452_policy_start
+                ) * 1000.0,
+
+                "m4_context_ms": (
+                    b452_context_end - b452_policy_end
+                ) * 1000.0,
+
+                "m4_pre_create_ms": (
+                    b452_context_end - b452_start
+                ) * 1000.0,
+
+                "m4_policy_start_mono": b452_policy_start,
+                "m4_policy_end_mono": b452_policy_end,
+            }
+
 
             # ------------------------------------------------
             # STEP 11 - RETURN DECISION
