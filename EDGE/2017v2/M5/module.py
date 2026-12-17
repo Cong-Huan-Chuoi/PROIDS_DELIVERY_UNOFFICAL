@@ -68,6 +68,8 @@ class M5Runner:
         *,
         output_dir: str | Path | None = None,
         run_id: str | None = None,
+        decision_mode: str | None = None,
+        force_route: str | None = None,
     ):
         import yaml
 
@@ -109,6 +111,8 @@ class M5Runner:
             config=self.config,
             system_monitor=self.m2,
             predictor_manager=self.m3,
+            decision_mode=decision_mode,
+            force_route=force_route,
         )
 
         edge_path = self._resolve_model_path(

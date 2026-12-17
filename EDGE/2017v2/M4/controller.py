@@ -36,8 +36,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from M1.request import FlowRequest
+from M1.schema import FEATURE_COLUMNS
 
 import math
+import os
 import time
 
 from .action import (
@@ -65,6 +67,9 @@ class M4Controller:
         config: dict[str, Any] | None = None,
         system_monitor: Any = None,
         predictor_manager: Any = None,
+        *,
+        decision_mode: str | None = None,
+        force_route: str | None = None,
     ):
 
         config = dict(
@@ -103,13 +108,29 @@ class M4Controller:
                 "M4 requires an M3 PredictorManager."
             )
 
+        self.decision_mode = self._resolve_decision_mode(self.config, decision_mode)
+        self.force_route = self._resolve_force_route(self.config, force_route)
+
+        policy_config = dict(self.config.get("policy", {}))
+        base_lambdas = {
+            "lambda_r": float(policy_config.get("lambda_r", 1.0)),
+            "lambda_t": float(policy_config.get("lambda_t", 1.0)),
+            "lambda_b": float(policy_config.get("lambda_b", 0.1)),
+        }
+        self.effective_lambdas = dict(base_lambdas)
+        if self.decision_mode == "risk_only":
+            self.effective_lambdas.update(lambda_t=0.0, lambda_b=0.0)
+        elif self.decision_mode == "latency_only":
+            self.effective_lambdas.update(lambda_r=0.0, lambda_b=0.0)
+        policy_config.update(self.effective_lambdas)
+
         risk_predictor = getattr(
             self.predictor_manager,
             "risk_predictor",
             None
         )
 
-        if risk_predictor is None:
+        if risk_predictor is None and self.decision_mode != "latency_only":
 
             raise ValueError(
                 "M4 requires M3 RiskPredictor to be enabled. "
@@ -117,11 +138,15 @@ class M4Controller:
                 "risk_predictor.feature_columns."
             )
 
+        feature_source = risk_predictor or getattr(self.predictor_manager, "latency_predictor", None)
         feature_columns = getattr(
-            risk_predictor,
+            feature_source,
             "feature_columns",
             None
         )
+
+        if not feature_columns and self.decision_mode == "latency_only":
+            feature_columns = FEATURE_COLUMNS
 
         if not feature_columns:
 
@@ -140,13 +165,6 @@ class M4Controller:
         # ----------------------------------------------------
         # POLICY V2
         # ----------------------------------------------------
-
-        policy_config = dict(
-            self.config.get(
-                "policy",
-                {}
-            )
-        )
 
         self.policy = CostAwareBaselinePolicyV2(
             policy_config
@@ -242,6 +260,39 @@ class M4Controller:
                 log_path
             )
 
+    @staticmethod
+    def _resolve_decision_mode(config: dict[str, Any], cli_value: str | None = None) -> str:
+        policy = config.get("policy", {}) or {}
+        value = cli_value if cli_value is not None else os.environ.get("PROIDS_DECISION_MODE")
+        if value is None:
+            value = policy.get("decision_mode", "auto")
+        value = str(value).strip().lower()
+        if value not in {"auto", "risk_only", "latency_only"}:
+            raise ValueError("decision_mode must be auto, risk_only or latency_only")
+        return value
+
+    @staticmethod
+    def _resolve_force_route(config: dict[str, Any], cli_value: str | None = None) -> str:
+        value = cli_value if cli_value is not None else os.environ.get("PROIDS_FORCE_ROUTE")
+        if value is None:
+            value = config.get("force_route", "auto")
+        value = str(value).strip().lower()
+        if value not in {"auto", "edge", "cloud"}:
+            raise ValueError("force_route must be auto, edge or cloud")
+        return value
+
+    def _runtime_context(self, predictors_invoked: list[str], *, forced: bool = False) -> dict[str, Any]:
+        return {
+            "decision_mode": self.decision_mode,
+            "predictors_invoked": list(predictors_invoked),
+            "predictor_skip_implemented": self.decision_mode != "auto" or forced,
+            "effective_lambda_r": self.effective_lambdas["lambda_r"],
+            "effective_lambda_t": self.effective_lambdas["lambda_t"],
+            "effective_lambda_b": self.effective_lambdas["lambda_b"],
+            "force_route": self.force_route,
+            "forced": forced,
+        }
+
     # ========================================================
     # M2 INTERFACE
     # ========================================================
@@ -309,14 +360,29 @@ class M4Controller:
             else observation.flow_features
         )
 
-        raw_result = self.predictor_manager.predict(
-
-            flow_features=predictor_input,
-
-            system_state=observation.system_state,
-
-            request_size_bytes=observation.request_size_bytes
-        )
+        if self.decision_mode == "auto":
+            raw_result = self.predictor_manager.predict(
+                flow_features=predictor_input,
+                system_state=observation.system_state,
+                request_size_bytes=observation.request_size_bytes,
+            )
+            self._predictors_invoked = ["risk", "latency"]
+        elif self.decision_mode == "risk_only":
+            predictor = getattr(self.predictor_manager, "risk_predictor", None)
+            if predictor is None:
+                raise RuntimeError("risk_only requires risk_predictor")
+            raw_result = predictor.predict(predictor_input)
+            self._predictors_invoked = ["risk"]
+        else:
+            predictor = getattr(self.predictor_manager, "latency_predictor", None)
+            if predictor is None:
+                raise RuntimeError("latency_only requires latency_predictor")
+            raw_result = predictor.predict(
+                flow_features=predictor_input,
+                system_state=observation.system_state,
+                request_size_bytes=observation.request_size_bytes,
+            )
+            self._predictors_invoked = ["latency"]
 
         return self._normalize_predictions(
             raw_result
@@ -689,25 +755,15 @@ class M4Controller:
                 route_result=route_result
             )
 
-            if risk_cost is None:
+            risk_missing = risk_cost is None
+            if risk_missing:
+                risk_cost = 0.0
 
-                normalized[route] = {
-                    "error": f"risk_{route}_missing"
-                }
-
-                continue
-
-            if (
-                latency is None
-                or latency.get("error")
-            ):
-
-                normalized[route] = {
-                    "error": (
-                        f"latency_{route}_missing_or_invalid"
-                    )
-                }
-
+            latency_missing = latency is None
+            if latency is None:
+                latency = {"latency_p95_ms": 0.0, "raw_latency_ms": 0.0, "eta_ms": 0.0}
+            elif latency.get("error"):
+                normalized[route] = {"error": f"latency_{route}_missing_or_invalid"}
                 continue
 
             p95 = latency.get(
@@ -828,6 +884,8 @@ class M4Controller:
                 "ui": latency.get(
                     "ui"
                 ),
+                "risk_prediction_missing": risk_missing,
+                "latency_prediction_missing": latency_missing,
             }
 
         return normalized
@@ -1108,6 +1166,39 @@ class M4Controller:
                     }
                 )
 
+            # Force route only after freshness and admission checks, and before
+            # invoking any predictor. Forced execution deliberately bypasses
+            # both prediction and policy scoring.
+            if self.force_route in ("edge", "cloud"):
+                target_available = bool(observation.route_status.get(f"{self.force_route}_available", False))
+                runtime = self._runtime_context([], forced=True)
+                context = {
+                    "force_route": self.force_route,
+                    "policy_runtime": runtime,
+                    "route_status": observation.route_status,
+                    "request_size_bytes": observation.request_size_bytes,
+                    "deadline_total_ms": observation.deadline_total_ms,
+                    "t0_mono": observation.t0_mono,
+                    "deadline_at_mono": observation.deadline_at_mono,
+                }
+                if not target_available:
+                    return self._create_decision(
+                        request_id=request_id,
+                        action=Action.REJECT,
+                        reason=f"forced_{self.force_route}_unavailable",
+                        deadline_ms=observation.deadline_ms,
+                        state_age_ms=observation.state_age_ms,
+                        decision_context=context,
+                    )
+                return self._create_decision(
+                    request_id=request_id,
+                    action=Action.EDGE if self.force_route == "edge" else Action.CLOUD,
+                    reason=f"forced_{self.force_route}",
+                    deadline_ms=observation.deadline_ms,
+                    state_age_ms=observation.state_age_ms,
+                    decision_context=context,
+                )
+
             # ------------------------------------------------
             # STEP 6 - M3 PREDICTION
             # ------------------------------------------------
@@ -1117,6 +1208,7 @@ class M4Controller:
                 normalized_predictions = self._predict(observation=observation, request=request)
 
             else:
+                self._predictors_invoked = []
 
                 normalized_predictions = (
                     self._normalize_predictions(
@@ -1222,6 +1314,9 @@ class M4Controller:
 
                 "risk_value_unit_config": (
                     self.risk_value_unit
+                ),
+                "policy_runtime": self._runtime_context(
+                    getattr(self, "_predictors_invoked", [])
                 ),
             }
 
