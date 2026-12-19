@@ -1,0 +1,93 @@
+# PRO-IDS Test Suite Configuration
+# v1.1 - Cuong's VM (1 vCPU Edge, 12 vCPU Cloud)
+# See PRO-IDS_Thiet_ke_thu_nghiem_PRL_v1.1.md §3
+
+suite:
+  order_seed: 2026
+  max_retries: 2
+  reboot_edge_every_n_runs: 20    # Cuong's 1-vCPU VM
+
+env:
+  edge_data_ip: 10.10.0.1
+  edge_data_if: auto              # enp0s9
+  cloud_data_ip: 10.10.0.2
+  cloud_data_if: auto             # enp0s9 (auto-detect over SSH)
+  cloud_port: 5050
+  cloud_ctrl_host: 192.168.56.2   # SSH over management network
+  cloud_ctrl_user: cuong
+  project_root: ~/proids
+  pcap_dir: ~/captures
+  edge_on_cmd: proids-edge-on-tee
+  edge_off_cmd: proids-edge-off
+  netns: gen
+  gen_if: v-gen
+  capture_if: v-ein
+
+netem:
+  mode: both                      # both (symmetric) or edge_egress (asymmetric)
+  loss_basis: per_direction       # both only: per_direction or round_trip
+  jitter_split: sqrt2             # both only: sqrt2 or half
+  ssh_control_persist_s: 3600
+
+timing:
+  settle_s: 60
+  flow_timeout_s: 120
+  post_wait_s: 150                # must be >= flow_timeout_s + 30
+  cooldown_s: 60
+  load_max_per_vcpu: 0.3
+  edge_off_timeout_s: 600
+  anchor_mode: arrivals           # arrivals | replay_start | fixed_offset
+  anchor_arrivals: 20
+  anchor_fixed_offset_s: 0
+
+load:
+  K_low: 1
+  K_high: auto                    # calibrate at P0.5
+  K_dynamic: low                  # for G* and H*
+
+gates:
+  pcap_drop_max: 0.01
+  saturation_reject_max: 0.05
+  netem_rtt_tol_frac: 0.20
+  netem_rtt_tol_ms_min: 5
+  netem_loss_tol_abs: 0.02
+  netem_skew_max_ms: 300
+  min_requests_per_run: 300
+  min_requests_per_phase: 60
+  min_flows_per_class: 100
+  label_coverage_min: 0.95
+  pairing_coverage_min: 0.95
+  auroc_min: 0.7
+  repeat_dmr_spread_max: 0.03
+
+datasets:
+  BEN:  {pcap: Uploading_Attack.pcap, slice_s: 300, label_mode: file, label: benign}
+  ATK1: {pcap: Uploading_Attack.pcap, slice_s: 300, label_mode: file, label: attack}
+  ATK2: {pcap: Backdoor_Malware.pcap, slice_s: 300, label_mode: file, label: attack}
+  # label_mode: file | attacker_ip (+ attacker_ips: [...]) | table (+ table: path.csv)
+
+policies:
+  P: {PROIDS_DECISION_MODE: auto,         PROIDS_FORCE_ROUTE: auto}
+  R: {PROIDS_DECISION_MODE: risk_only,    PROIDS_FORCE_ROUTE: auto}
+  L: {PROIDS_DECISION_MODE: latency_only, PROIDS_FORCE_ROUTE: auto}
+  # v1 defers B_EDGE, B_CLOUD
+
+dynamic:
+  phase_len_s: 60                 # G3, G5
+  g6: {low_ms: 10, high_ms: 100, half_period_s: 30, cycles: 4, shape: square}
+
+faults:
+  H5: {method: blackhole, pre_s: 60, fault_s: 60}
+  H6: {cpu_load_pct: 80, workers: 1, nice: 0, pre_s: 60, fault_s: 60}
+
+analysis:
+  window_s: 15
+  hop_s: 5
+  min_n_per_window: 10
+  ref_window_s: 20
+  confirm_windows: 3
+  delta_offload: 0.10
+  delta_dmr: 0.05
+  delta_min_dmr: 0.05
+  flip_hysteresis: 0.10
+  bootstrap_B: 2000
