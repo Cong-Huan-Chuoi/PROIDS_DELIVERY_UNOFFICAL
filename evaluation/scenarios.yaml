@@ -1,0 +1,61 @@
+# PRO-IDS Test Suite - Scenarios (§6.2, §6.3, §6.4)
+# All parameters at link level: delay_ms (D), jitter_ms (J), loss_pct (p), rate (R)
+# Script converts to per-side netem commands per mode (both / edge_egress)
+
+# ============================================================
+# Static scenarios (§6.2)
+# ============================================================
+
+A:  {phases: [{t_s: 0}]}
+B3: {phases: [{t_s: 0, delay_ms: 100}]}
+B5: {phases: [{t_s: 0, delay_ms: 200}]}
+C1: {phases: [{t_s: 0, delay_ms: 50, jitter_ms: 20}]}
+C4: {phases: [{t_s: 0, delay_ms: 200, jitter_ms: 80}]}
+D3: {phases: [{t_s: 0, loss_pct: 5}]}
+E1: {phases: [{t_s: 0, rate: 100mbit}]}
+E3: {phases: [{t_s: 0, rate: 1mbit}]}
+E4: {phases: [{t_s: 0, rate: 256kbit}]}
+F1: {phases: [{t_s: 0, delay_ms: 50,  jitter_ms: 20, loss_pct: 0.5, rate: 20mbit}]}
+F2: {phases: [{t_s: 0, delay_ms: 100, jitter_ms: 40, loss_pct: 2,   rate: 5mbit}]}
+F3: {phases: [{t_s: 0, delay_ms: 200, jitter_ms: 80, loss_pct: 5,   rate: 1mbit}]}
+
+# ============================================================
+# Dynamic scenarios (§6.3)
+# ============================================================
+
+G3:
+  phases:
+    - {t_s: 0,   delay_ms: 10}
+    - {t_s: 60,  delay_ms: 50}
+    - {t_s: 120, delay_ms: 100}
+    - {t_s: 180, delay_ms: 200}
+
+G5:
+  phases:
+    - {t_s: 0,  delay_ms: 200}
+    - {t_s: 60, delay_ms: 10}
+
+# G6: square wave 10 <-> 100ms, half period 30s, 4 cycles = 240s
+G6:
+  phases:
+    - {t_s: 0,   delay_ms: 10}
+    - {t_s: 30,  delay_ms: 100}
+    - {t_s: 60,  delay_ms: 10}
+    - {t_s: 90,  delay_ms: 100}
+    - {t_s: 120, delay_ms: 10}
+    - {t_s: 150, delay_ms: 100}
+    - {t_s: 180, delay_ms: 10}
+    - {t_s: 210, delay_ms: 100}
+    - {t_s: 240, delay_ms: 10}
+
+# ============================================================
+# Fault scenarios (§6.4)
+# ============================================================
+
+H5:
+  phases: [{t_s: 0}]
+  fault: H5
+
+H6:
+  phases: [{t_s: 0}]
+  fault: H6
