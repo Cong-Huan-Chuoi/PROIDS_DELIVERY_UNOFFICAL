@@ -1,3 +1,14 @@
+m4:
+  force_route: auto
+  policy:
+    decision_mode: auto
+    lambda_r: 1.0
+    lambda_t: 1.0
+    lambda_b: 0.1
+    c_max: 8.0
+    b_ref_bytes: 1024.0
+    cloud_response_bytes: 128.0
+    risk_value_unit: auto
 cloud_service:
   host: 10.10.0.2
   port: 5050

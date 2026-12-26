@@ -183,6 +183,8 @@ m4:
   policy:
     c_max: 8.0
     risk_value_unit: auto
+    decision_mode: auto
+    lambda_r: 1.0
     lambda_t: 1.0
     lambda_b: 0.1
     b_ref_bytes: 1024.0
@@ -192,6 +194,7 @@ m4:
     max_cloud_telemetry_age_ms: 1500.0
     require_exact_cloud_queue: true
     tie_epsilon: 1.0e-12
+  force_route: auto
   logger:
     enabled: true
     path: M4/results/m4_decisions.jsonl

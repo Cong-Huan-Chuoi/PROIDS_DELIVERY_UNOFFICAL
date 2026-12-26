@@ -131,6 +131,8 @@ def main() -> int:
     parser.add_argument("--unpaced", action="store_true", help="Disable M1 arrival pacing")
     parser.add_argument("--synthetic-smoke", action="store_true", help="Use M1 synthetic requests for plumbing test only")
     parser.add_argument("--smoke-deadline-ms", type=float, default=1000.0)
+    parser.add_argument("--decision-mode", choices=("auto", "risk_only", "latency_only"), default=None)
+    parser.add_argument("--force-route", choices=("auto", "edge", "cloud"), default=None)
     args = parser.parse_args()
 
     config_path = Path(args.config).expanduser().resolve()
@@ -152,7 +154,12 @@ def main() -> int:
         effective_config = temp_config
 
     try:
-        runner = M5Runner(effective_config, output_dir=output_dir)
+        runner = M5Runner(
+            effective_config,
+            output_dir=output_dir,
+            decision_mode=args.decision_mode,
+            force_route=args.force_route,
+        )
         result = runner.run(
             max_requests=args.max_requests,
             pace=False if args.unpaced or args.synthetic_smoke else None,

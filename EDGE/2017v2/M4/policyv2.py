@@ -76,6 +76,7 @@ class CostAwareBaselinePolicyV2:
                 8.0
             )
         )
+        self.lambda_r = float(config.get("lambda_r", 1.0))
 
         # ----------------------------------------------------
         # 2. COST WEIGHTS
@@ -198,6 +199,8 @@ class CostAwareBaselinePolicyV2:
 
             "c_max": self.c_max,
 
+            "lambda_r": self.lambda_r,
+
             "lambda_t": self.lambda_t,
 
             "lambda_b": self.lambda_b,
@@ -237,12 +240,13 @@ class CostAwareBaselinePolicyV2:
             )
 
         if (
-            self.lambda_t < 0
+            self.lambda_r < 0
+            or self.lambda_t < 0
             or self.lambda_b < 0
         ):
 
             raise ValueError(
-                "lambda_t and lambda_b must be >= 0."
+                "lambda_r, lambda_t and lambda_b must be >= 0."
             )
 
         if self.cloud_response_bytes < 0:
@@ -721,20 +725,14 @@ class CostAwareBaselinePolicyV2:
 
             return None
 
-        risk = prediction.get(
-            "risk_score"
-        )
+        risk = prediction.get("risk_score", 0.0)
 
         latency_p95 = prediction.get(
             "latency_p95_ms"
         )
 
-        if (
-            risk is None
-            or latency_p95 is None
-        ):
-
-            return None
+        if latency_p95 is None:
+            latency_p95 = 0.0
 
         try:
 
@@ -980,7 +978,7 @@ class CostAwareBaselinePolicyV2:
         # Component 1:
         # Normalized predicted classification risk.
         risk_component = (
-            result.risk_score
+            self.lambda_r * result.risk_score
             / self.c_max
         )
 
